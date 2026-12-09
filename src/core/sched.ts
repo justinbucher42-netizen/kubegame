@@ -83,6 +83,10 @@ export interface PodSpec {
   schedulerName?: string
   /** Befehl des ersten Containers (für selbst betriebene Scheduler) */
   command?: string[]
+  /** Argumente des ersten Containers (z. B. metrics-server-Flags) */
+  args?: string[]
+  /** Namen und Images aller Container (für `kubectl logs -c`) */
+  cnames?: { name: string; image: string }[]
   nodeSelector?: Record<string, string>
   tolerations?: Toleration[]
   /** requiredDuringScheduling…: Terme sind ODER-verknüpft, Ausdrücke innerhalb eines Terms UND-verknüpft */
@@ -129,7 +133,8 @@ export function specFromYaml(spec: YMap): PodSpec {
   const sn = str(spec.schedulerName); if (sn) out.schedulerName = sn
   const pc = str(spec.priorityClassName); if (pc) out.priorityClassName = pc
   const cs = asList(spec.containers).map(c => asMap(c))
-  if (cs[0]) { const cmd = asList(cs[0].command).map(x => String(x)); if (cmd.length) out.command = cmd }
+  if (cs[0]) { const cmd = asList(cs[0].command).map(x => String(x)); if (cmd.length) out.command = cmd; const ar = asList(cs[0].args).map(x => String(x)); if (ar.length) out.args = ar }
+  if (cs.length) out.cnames = cs.map(c => ({ name: str(c.name) ?? '', image: str(c.image) ?? '' }))
   let rc = 0, rm = 0, lc: number | undefined, lm: number | undefined, withRes = 0
   for (const c of cs) {
     const r = asMap(asMap(c.resources).requests), l = asMap(asMap(c.resources).limits)

@@ -11,6 +11,6 @@ ln -s "$ROOT/node_modules" "$SNAP/node_modules"
 cd "$SNAP"
 npx vite --port "$PORT" --host 127.0.0.1 --strictPort >/tmp/kq-snap.log 2>&1 &
 VPID=$!
-trap 'kill $VPID 2>/dev/null' EXIT
+trap 'kill $VPID 2>/dev/null || true' EXIT
 for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$PORT/" >/dev/null && break; sleep 0.5; done
 BASE="http://127.0.0.1:$PORT/" node "$@"

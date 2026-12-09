@@ -114,11 +114,16 @@ export type LabGoal =
   | { t: 'manifest'; node: string; file: string; has: boolean }  // Static-Pod-Manifest im Manifest-Verzeichnis des Nodes
   | { t: 'podStatus'; pod: string; status: string; ns?: string } // Status-Spalte von `kubectl get pods`
   | { t: 'podRes'; pod: string; cpu?: number; mem?: number; ns?: string } // Request des Pods (Millicores / Bytes)
+  | { t: 'rollout'; deploy: string; image?: string; rev?: number; revs?: number; done?: boolean; strategy?: 'Recreate' | 'RollingUpdate'; cause?: string; ns?: string }  // Rollout-Zustand eines Deployments
+  | { t: 'metrics'; ready: boolean }                           // Metrics API verfügbar (metrics-server bereit)
   | { t: 'exists'; kind: 'priorityclass' | 'limitrange' | 'resourcequota' | 'daemonset'; name: string; ns?: string }
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 export interface LabSeed {
   namespaces?: string[]
-  deployments?: { name: string; image: string; replicas: number; ns?: string; labels?: Record<string, string> }[]
+  deployments?: { name: string; image: string; replicas: number; ns?: string; labels?: Record<string, string>
+    /** frühere Revisionen (älteste zuerst) mit optionaler change-cause; `image` ist die aktuelle */
+    history?: { image: string; cause?: string }[]; cause?: string
+    strategy?: 'Recreate' | 'RollingUpdate'; maxSurge?: string; maxUnavailable?: string }[]
   barePods?: { name: string; image: string; labels?: Record<string, string>; ns?: string }[]
   services?: { name: string; ns?: string; type?: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort?: number; nodePort?: number; selector: Record<string, string> }[]
   quotas?: { name: string; ns: string; pods: number }[]
@@ -132,6 +137,14 @@ export interface LabSeed {
     staticPodPath?: string; manifests?: Record<string, string> }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
   noScheduler?: boolean
+  /** Simulierter Verbrauch je Pod-Namenspräfix (CPU in Millicores, Speicher z. B. `700Mi`) für `kubectl top` */
+  usage?: Record<string, { cpu: number; mem: string }>
+  /** Zusätzliche Images, die sich nicht ziehen lassen (`:crash…`-Tags starten und stürzen ab) */
+  badImages?: string[]
+  /** kubelet-Zertifikate ohne IP-SANs (typisch minikube/kind): metrics-server wird ohne `--kubelet-insecure-tls` nie bereit */
+  strictKubeletTls?: boolean
+  /** Eigene Log-Ausgaben: Schlüssel `POD[/CONTAINER]` (Präfix des Pod-Namens) bzw. mit Suffix `:previous` */
+  logs?: Record<string, string>
 }
 export interface LabTask extends TaskBase {
   kind: 'lab'
