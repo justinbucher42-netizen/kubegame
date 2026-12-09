@@ -45,9 +45,9 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [1.17](https://smcgown.com/blog/kubernetes/1-17-imperative-vs-declarative/) | Imperativ vs. deklarativ | Grundlagen | ●●○○○ | Ansätze unterscheiden und sinnvoll einsetzen | create, replace, apply | 1.9 |
-| ⬜ | [1.18](https://smcgown.com/blog/kubernetes/1-18-kubectl-apply-command/) | kubectl apply | Fortgeschritten | ●●●○○ | Three-Way-Merge, last-applied-configuration | apply, last-applied-configuration | 1.17 |
-| ⬜ | [1.19](https://smcgown.com/blog/kubernetes/1-19-kubeadm/) | kubeadm | Fortgeschritten | ●●●○○ | Cluster mit kubeadm initialisieren; Netzwerk-Add-on; Worker joinen | kubeadm init, join, CNI | 1.1, 1.7 |
+| ✅ | [1.17](https://smcgown.com/blog/kubernetes/1-17-imperative-vs-declarative/) | Imperativ vs. deklarativ | Grundlagen | ●●○○○ | Ansätze unterscheiden und sinnvoll einsetzen | create, replace, apply | 1.9 |
+| ✅ | [1.18](https://smcgown.com/blog/kubernetes/1-18-kubectl-apply-command/) | kubectl apply | Fortgeschritten | ●●●○○ | Three-Way-Merge, last-applied-configuration | apply, last-applied-configuration | 1.17 |
+| ✅ | [1.19](https://smcgown.com/blog/kubernetes/1-19-kubeadm/) | kubeadm | Fortgeschritten | ●●●○○ | Cluster mit kubeadm initialisieren; Netzwerk-Add-on; Worker joinen | kubeadm init, join, CNI | 1.1, 1.7 |
 
 ## Sektor 5 · Scheduling I – Labels, Taints, Affinity
 

@@ -52,7 +52,7 @@ export const m41: Mission = {
           { title: 'Anwenden', md: '`kubectl apply -f web.yml`.' },
           { title: 'Prüfen', md: '`kubectl rollout status deployment/web` bzw. `kubectl get pods`.' },
         ] },
-        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: 'Die Quelle empfiehlt als „besseren Weg“, `kubectl edit` und danach `kubectl replace -f` zu kombinieren. Das ist missverständlich: `edit` wirkt **sofort** auf das Live-Objekt, danach `replace` mit der lokalen Datei würde diese Änderung wieder **überschreiben**. Der saubere Weg ist: **nur die Datei ändern** und **`kubectl apply`** nutzen (Git bleibt Wahrheitsquelle). `edit` taugt für schnelle Notfall-Korrekturen – danach die Datei nachziehen.' },
+        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: 'Die Quelle empfiehlt als „besseren Weg“, `kubectl edit` und danach `kubectl replace -f` zu kombinieren. Das ist missverständlich: `edit` wirkt **sofort** auf das Live-Objekt, danach `replace` mit der lokalen Datei würde diese Änderung wieder **überschreiben**. Der saubere Weg ist: **nur die Datei ändern** und **kubectl apply** nutzen (Git bleibt Wahrheitsquelle). `edit` taugt für schnelle Notfall-Korrekturen – danach die Datei nachziehen.' },
         { t: 'callout', kind: 'internal', title: 'Was `edit` sonst noch zeigt', md: 'Im Editor siehst du `status`, `resourceVersion` und andere vom Cluster verwaltete Felder. Ändere nur Felder unter `spec`; die Quelle erwähnt zu Recht, dass das Live-Objekt „zusätzliche Felder“ hat.' },
       ],
     },

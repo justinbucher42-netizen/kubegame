@@ -81,7 +81,7 @@ export const m43: Mission = {
     },
     {
       id: 'm43-c3', kind: 'terminal', concepts: ['kubeadm.join'],
-      prompt: 'Das Join-Token von gestern ist abgelaufen. Du bist auf dem Control-Plane-Node. Erzeuge einen **neuen Token samt fertigem `kubeadm join`-Befehl**.',
+      prompt: 'Das Join-Token von gestern ist abgelaufen. Du bist auf dem Control-Plane-Node. Erzeuge einen **neuen Token samt fertigem kubeadm join-Befehl**.',
       accept: ['^(sudo )?kubeadm token create --print-join-command$'],
       example: 'kubeadm token create --print-join-command',
       output: 'kubeadm join 10.0.0.10:6443 --token 5didvk.d09sbcov8ph2amjw --discovery-token-ca-cert-hash sha256:3c9a…e41',
