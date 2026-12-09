@@ -1,0 +1,37 @@
+import type { Boss, Concept, Mission, Task, Zone } from '../core/types'
+import { ZONES, SOURCE_PAGES } from './sourceMap'
+import { z01Missions, z01Boss } from './z01'
+
+/**
+ * Neue Kapitel hinzufügen: Datei content/zNN/ anlegen (Missionen + Boss) und hier eintragen.
+ * Alles Weitere (Karte, Freischaltung, SRS, Review, Skilltree) ist datengetrieben.
+ */
+export const MISSIONS: Mission[] = [...z01Missions]
+export const BOSSES: Boss[] = [z01Boss]
+
+export { ZONES, SOURCE_PAGES }
+export const zoneById = (id: string): Zone => ZONES.find(z => z.id === id)!
+export const missionById = (id: string) => MISSIONS.find(m => m.id === id)
+export const bossByZone = (zoneId: string) => BOSSES.find(b => b.zoneId === zoneId)
+export const missionsOfZone = (zoneId: string) => MISSIONS.filter(m => m.zoneId === zoneId).sort((a, b) => a.order - b.order)
+export const sourcePagesOfZone = (zoneId: string) => SOURCE_PAGES.filter(p => p.zoneId === zoneId)
+export const missionForSource = (sourceId: string) => MISSIONS.find(m => m.sourceId === sourceId)
+
+export const CONCEPTS: Concept[] = MISSIONS.flatMap(m => m.concepts)
+export const conceptById = (id: string) => CONCEPTS.find(c => c.id === id)
+export const missionOfConcept = (cid: string) => MISSIONS.find(m => m.concepts.some(c => c.id === cid))
+
+function allTasks(): Task[] {
+  return [
+    ...MISSIONS.flatMap(m => [...m.challenges, ...m.quiz]),
+    ...BOSSES.flatMap(b => b.stages.map(s => s.task)),
+  ]
+}
+export const TASKS: Task[] = allTasks()
+export const taskById = (id: string) => TASKS.find(t => t.id === id)
+/** Aufgaben für Wiederholungen: keine mehrschrittigen Boss-Szenarien (flow/diagnose) */
+export const REVIEW_TASKS: Task[] = TASKS.filter(t => !(t.bossOnly && (t.kind === 'flow' || t.kind === 'diagnose')))
+export const tasksForConcept = (cid: string) => REVIEW_TASKS.filter(t => t.concepts.includes(cid))
+export const isCrossTask = (t: Task) => new Set(t.concepts.map(c => missionOfConcept(c)?.zoneId)).size > 1 || new Set(t.concepts.map(c => missionOfConcept(c)?.id)).size > 1
+
+export const TOTAL_PAGES = SOURCE_PAGES.length

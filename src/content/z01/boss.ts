@@ -1,0 +1,122 @@
+import type { Boss } from '../../core/types'
+
+export const boss01: Boss = {
+  zoneId: 'z01',
+  name: 'ENTROPY-WÄCHTER Δ-0',
+  tagline: 'Ein Sentinel, der den Control Plane von innen auflöst.',
+  intro: 'Der Bunker bebt. Auf dem Hauptschirm erscheint eine Kreatur aus Fehlermeldungen: der Entropy-Wächter. Er hat gleichzeitig mehrere Komponenten manipuliert. Nur wer das Zusammenspiel von API-Server, etcd, Scheduler, Controller-Manager, kubelet und kube-proxy versteht, kann ihn besiegen. Fehler kosten dich keine Leben – nur Integrität. Lies die Hinweise und lerne.',
+  stages: [
+    {
+      title: 'Phase 1 · Der stumme Pod',
+      story: 'Der Wächter hat einen Pod `web` auf „Pending“ eingefroren. Finde die Ursache, bevor die Integrität des Clusters sinkt.',
+      task: {
+        id: 'b01-s1', kind: 'diagnose', bossOnly: true, concepts: ['sched.role', 'api.flow', 'arch.components'],
+        prompt: 'Untersuche den Cluster. Tippe Befehle ins Terminal (z. B. `kubectl get pods`, `kubectl describe pod web`, `kubectl get pods -n kube-system`, `kubectl logs kube-scheduler-master -n kube-system`, `cat /etc/kubernetes/manifests/kube-scheduler.yaml`). Sammle mindestens zwei Befunde und benenne dann die Ursache.',
+        scenario: 'Pod `web` steht seit 20 Minuten auf Pending. `kubectl get nodes` zeigt drei Nodes im Status Ready.',
+        needClues: 2,
+        commands: [
+          { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME      STATUS   ROLES           AGE   VERSION\nmaster    Ready    control-plane   2d    v1.30.2\nw-01      Ready    <none>          2d    v1.30.2\nw-02      Ready    <none>          2d    v1.30.2' },
+          { label: 'kubectl get pods', re: '^kubectl get pods?$', out: 'NAME   READY   STATUS    RESTARTS   AGE\nweb    0/1     Pending   0          20m' },
+          { label: 'kubectl describe pod web', re: '^kubectl describe pods? web$', out: 'Name:         web\nNamespace:    default\nNode:         <none>\nStatus:       Pending\n...\nEvents:       <none>', clue: true },
+          { label: 'kubectl get pods -n kube-system', re: '^kubectl get pods? (-n|--namespace)[ =]kube-system$', out: 'NAME                              READY   STATUS             RESTARTS      AGE\netcd-master                       1/1     Running            0             2d\nkube-apiserver-master             1/1     Running            0             2d\nkube-controller-manager-master    1/1     Running            0             2d\nkube-scheduler-master             0/1     CrashLoopBackOff   7 (60s ago)   14m\nkube-proxy-x7k2p                  1/1     Running            0             2d', clue: true },
+          { label: 'kubectl logs kube-scheduler-master -n kube-system', re: '^kubectl logs kube-scheduler-master (-n|--namespace)[ =]kube-system$', out: 'Error: unknown flag: --leader-elct\nUsage:\n  kube-scheduler [flags]', clue: true },
+          { label: 'cat /etc/kubernetes/manifests/kube-scheduler.yaml', re: '^(sudo )?cat /etc/kubernetes/manifests/kube-scheduler\\.yaml$', out: 'spec:\n  containers:\n  - command:\n    - kube-scheduler\n    - --authentication-kubeconfig=/etc/kubernetes/scheduler.conf\n    - --bind-address=127.0.0.1\n    - --leader-elct=true\n    image: registry.k8s.io/kube-scheduler:v1.30.2', clue: true },
+        ],
+        question: 'Was ist die Ursache – und was ist die richtige Behebung?',
+        options: [
+          { text: 'Alle Nodes haben zu wenig CPU – weitere Worker hinzufügen.', why: 'Dann gäbe es im Pod-Event „FailedScheduling … Insufficient cpu“. Hier gibt es gar keine Events: Der Scheduler hat den Pod nie angefasst.' },
+          { text: 'Der kube-scheduler stürzt wegen eines Tippfehlers (`--leader-elct`) im Manifest ab – Flag korrigieren; das kubelet startet den Pod aus dem Manifest neu.', why: '' },
+          { text: 'kube-proxy ist defekt – DaemonSet neu ausrollen.', why: 'kube-proxy ist Running und betrifft Netzwerkregeln, nicht die Platzierung.' },
+          { text: 'etcd ist voll – Snapshot löschen.', why: 'etcd läuft stabil, und sonst wären auch andere Schreibzugriffe gestört.' },
+        ],
+        correct: 1,
+        hint: 'Pending ohne Node und ohne Events → wer vergibt den Node? Schau in kube-system.',
+        explain: 'Der Scheduler war im CrashLoop (unbekanntes Flag). Weil die Control-Plane-Pods von kubeadm als Static Pods aus /etc/kubernetes/manifests laufen, genügt es, das Manifest zu korrigieren – das kubelet startet den Pod automatisch neu.',
+      },
+    },
+    {
+      title: 'Phase 2 · Symptom → Komponente',
+      story: 'Der Wächter spaltet sich in sechs Fehlerbilder. Ordne jedem Symptom die verantwortliche Komponente zu.',
+      task: {
+        id: 'b01-s2', kind: 'classify', bossOnly: true, concepts: ['arch.components', 'ctrl.loop', 'proxy.role', 'kubelet.role', 'etcd.role'],
+        prompt: 'Welche Komponente ist der wahrscheinlichste Verursacher?',
+        categories: ['etcd', 'kube-apiserver', 'kube-scheduler', 'kube-controller-manager', 'kubelet', 'kube-proxy'],
+        items: [
+          { text: 'Neue Pods bleiben Pending, laufende Pods unverändert', cat: 2, why: 'Platzierung neuer Pods = Scheduler.' },
+          { text: 'Ein Node ist ausgefallen, aber die ReplicaSet-Pods werden nie ersetzt', cat: 3, why: 'Node- und Replication-Controller sitzen im Controller-Manager.' },
+          { text: '„The connection to the server was refused“ bei jedem kubectl-Befehl', cat: 1, why: 'kubectl spricht ausschließlich mit dem API-Server.' },
+          { text: 'Auf Node w-03 starten keine Container, der Node meldet sich nicht', cat: 4, why: 'Der Node-Agent ist das kubelet.' },
+          { text: 'Pods sind gesund, aber die Service-IP ist nicht erreichbar', cat: 5, why: 'Service-Weiterleitungsregeln erzeugt kube-proxy.' },
+          { text: 'Nach einem Festplattenschaden ist der gesamte Cluster-Zustand verschwunden', cat: 0, why: 'Der Zustand liegt in etcd.' },
+        ],
+        hint: 'Wer entscheidet, wer regelt, wer führt aus, wer vernetzt, wer speichert?', explain: 'Jede Komponente hat ein typisches Fehlerbild – das ist die Grundlage jeder Diagnose.',
+      },
+    },
+    {
+      title: 'Phase 3 · Ins Gedächtnis schauen',
+      story: 'Der Wächter behauptet, die Pods seien nie angelegt worden. Beweise ihm das Gegenteil: Lies aus etcd direkt die Pod-Schlüssel.',
+      task: {
+        id: 'b01-s3', kind: 'terminal', bossOnly: true, concepts: ['etcd.access', 'etcd.role'],
+        prompt: 'Du bist bereits auf dem Master in einer Shell mit `ETCDCTL_API=3` (Zertifikatsparameter sind vorkonfiguriert). Liste nur die Schlüssel unter `/registry/pods` auf.',
+        accept: ['^etcdctl get /registry/pods --prefix --keys-only$', '^etcdctl get --prefix --keys-only /registry/pods$', '^etcdctl get /registry/pods/? --prefix --keys-only$'],
+        example: 'etcdctl get /registry/pods --prefix --keys-only',
+        output: '/registry/pods/default/web\n/registry/pods/kube-system/etcd-master\n/registry/pods/kube-system/kube-apiserver-master\n/registry/pods/kube-system/kube-scheduler-master',
+        near: [{ re: 'etcdctl (set|put)', msg: 'Du willst lesen, nicht schreiben.' }, { re: 'kubectl', msg: 'Der Befehl soll etcd direkt ansprechen – mit etcdctl.' }],
+        hint: 'etcdctl get <Präfix> --prefix --keys-only', explain: 'Der Pod `web` existiert in etcd (ohne Node-Zuordnung) – er wurde also korrekt angelegt, aber nie gescheduled.',
+      },
+    },
+    {
+      title: 'Phase 4 · Platzierung unter Druck',
+      story: 'Der Wächter schickt einen schweren Pod. Du übernimmst manuell die Rolle des Schedulers.',
+      task: {
+        id: 'b01-s4', kind: 'schedule', bossOnly: true, concepts: ['sched.phases'],
+        prompt: 'Pod `analytics` fordert 4 CPU und 4 GiB Speicher. Filtere ungeeignete Nodes heraus und wähle dann den Node mit der meisten freien CPU nach der Platzierung.',
+        pod: { name: 'analytics', cpu: 4, mem: 4 },
+        nodes: [{ name: 'node-a', cpu: 2, mem: 16 }, { name: 'node-b', cpu: 12, mem: 2 }, { name: 'node-c', cpu: 9, mem: 8 }, { name: 'node-d', cpu: 5, mem: 6 }],
+        hint: 'Jeder Node muss CPU **und** Speicher haben.', explain: 'node-a (2 CPU) und node-b (2 GiB) scheiden aus. node-c: 5 CPU frei nach Platzierung, node-d: 1 → node-c.',
+      },
+    },
+    {
+      title: 'Phase 5 · Selbstheilung',
+      story: 'Node w-02 fällt aus. Wer tut was, bis die Anwendung wieder die gewünschte Replikazahl hat?',
+      task: {
+        id: 'b01-s5', kind: 'flow', bossOnly: true, concepts: ['ctrl.node', 'ctrl.loop', 'sched.role', 'kubelet.role'],
+        prompt: 'Klicke bei jedem Schritt die zuständige Komponente an.',
+        steps: [
+          { text: 'Auf w-02 hört eine Komponente auf, den Status des Nodes zu melden. Welche?', actor: 'kubelet', why: 'Das kubelet meldet die Node-Gesundheit an den API-Server.' },
+          { text: 'Nach 40 Sekunden ohne Lebenszeichen markiert eine Komponente den Node als unreachable. Welche?', actor: 'cm', why: 'Der Node Controller im Controller-Manager.' },
+          { text: 'Nach der Frist sorgt eine Komponente dafür, dass für die verlorenen ReplicaSet-Pods neue Pod-Objekte entstehen. Welche?', actor: 'cm', why: 'Der Replication-/ReplicaSet-Controller gleicht Ist und Soll an.' },
+          { text: 'Die neuen Pods haben noch keinen Node. Wer wählt einen gesunden Node?', actor: 'sched', why: 'Der Scheduler.' },
+          { text: 'Wer startet die Container auf dem gewählten Node?', actor: 'kubelet', why: 'Das kubelet über die Runtime.' },
+        ],
+        hint: 'Erkennen und Angleichen: Controller. Platzieren: Scheduler. Starten: kubelet.', explain: 'Zusammenspiel: kubelet → Node Controller → Replikations-Controller → Scheduler → kubelet.',
+      },
+    },
+    {
+      title: 'Phase 6 · Der letzte Knoten',
+      story: 'Der Wächter bündelt seine Macht: Services auf Node w-03 sind tot. Finde die Wurzel des Fehlers.',
+      task: {
+        id: 'b01-s6', kind: 'diagnose', bossOnly: true, concepts: ['kubelet.role', 'proxy.role', 'arch.components'],
+        prompt: 'Untersuche (z. B. `kubectl get nodes`, `kubectl describe node w-03`, `kubectl get pods -n kube-system -o wide`, `systemctl status kubelet`). Mindestens zwei Befunde nötig.',
+        scenario: 'Services sind von Pods auf Node w-03 aus nicht erreichbar. Pods auf den anderen Nodes funktionieren.',
+        needClues: 2,
+        commands: [
+          { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME     STATUS     ROLES           AGE   VERSION\nmaster   Ready      control-plane   2d    v1.30.2\nw-01     Ready      <none>          2d    v1.30.2\nw-03     NotReady   <none>          2d    v1.30.2', clue: true },
+          { label: 'kubectl get pods -n kube-system -o wide', re: '^kubectl get pods? (-n|--namespace)[ =]kube-system (-o|--output)[ =]?wide$', out: 'NAME               READY   STATUS    NODE\nkube-proxy-aa1bc   1/1     Running   w-01\nkube-proxy-d7x9q   1/1     Running   master\nkube-proxy-zz9fk   1/1     Unknown   w-03' },
+          { label: 'kubectl describe node w-03', re: '^kubectl describe nodes? w-03$', out: 'Conditions:\n  Type    Status    Reason              Message\n  Ready   Unknown   NodeStatusUnknown   Kubelet stopped posting node status.', clue: true },
+          { label: 'systemctl status kubelet', re: '^(ssh w-03 )?(sudo )?systemctl status kubelet$', out: '● kubelet.service - kubelet: The Kubernetes Node Agent\n   Active: inactive (dead) since Tue 2026-12-08 21:14:09 UTC', clue: true },
+        ],
+        question: 'Was ist die Wurzel des Problems und der erste Behebungsschritt?',
+        options: [
+          { text: 'kube-proxy ist fehlerhaft konfiguriert – ConfigMap ändern.', why: 'Der kube-proxy-Pod auf w-03 hat Status Unknown, weil der Node selbst nicht berichtet – er ist nicht die Ursache.' },
+          { text: 'Das kubelet auf w-03 ist gestoppt (Node NotReady) – auf dem Node `systemctl start kubelet` und Logs prüfen.', why: '' },
+          { text: 'Der Scheduler muss neu gestartet werden.', why: 'Der Scheduler betrifft die Platzierung neuer Pods, nicht den Zustand dieses Nodes.' },
+          { text: 'etcd muss wiederhergestellt werden.', why: 'Die anderen Nodes funktionieren – etcd ist intakt.' },
+        ],
+        correct: 1, hint: 'Warum ist der Node NotReady? Wer meldet den Status?', explain: 'Ohne laufendes kubelet meldet der Node nichts: Status „Kubelet stopped posting node status“, Pods dort laufen nicht korrekt – auch kube-proxy ist betroffen.',
+      },
+    },
+  ],
+  victory: 'Der Entropy-Wächter zerfällt zu einem Strom von Logzeilen. Im Control Plane schlägt wieder ein ruhiger Puls: API-Server, etcd, Scheduler und Controller antworten. Auf dem Hauptschirm blinkt eine neue Meldung: „Sektor 02 · Pod-Foundry – Zugang erkannt.“ Doch am unteren Rand erscheint ein Fremdsignal, das nicht von NEXUS stammt …',
+  reward: { xp: 350, credits: 150, item: 'Control-Plane-Schlüsselkarte' },
+}
