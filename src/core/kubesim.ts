@@ -861,9 +861,11 @@ export function run(st: SimState, raw: string, piped = false): Result {
   if (args[0] === 'echo') { const n = args[1] === '-n'; return { out: args.slice(n ? 2 : 1).join(' '), trail: !n } }
   if (args[0] === 'cat' && args[1]) { const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
   if (args[0] === 'sed' && args[1] === '-i') {
-    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const f = st.files[args[3]]
+    // Das Skript wird aus der Rohzeile gelesen, damit Anführungszeichen im Ersatztext (z. B. value: "3306") erhalten bleiben.
+    const raw = /^sed\s+-i\s+(['"])(.*)\1\s+(\S+)\s*$/.exec(line)
+    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec(raw ? raw[2] : (args[2] ?? '').replace(/^['"]|['"]$/g, '')); const fname = raw ? raw[3] : args[3]; const f = st.files[fname]
     if (!m || !f) return { out: 'Nutzung im Labor: sed -i \'s/ALT/NEU/\' DATEI', err: true }
-    if (!f.text.includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${args[3]} nicht vor (Datei unverändert)`, err: true }
+    if (!f.text.includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fname} nicht vor (Datei unverändert)`, err: true }
     f.text = f.text.split(m[1]).join(m[2].replace(/\\n/g, '\n')); return { out: '' }
   }
   if (args[0] === 'ls') return { out: Object.keys(st.files).join('  ') }
@@ -1413,7 +1415,9 @@ export function run(st: SimState, raw: string, piped = false): Result {
     return { out: [...notes, ...outs].join('\n') }
   }
   if (cmd === 'exec') {
-    const i = rest.indexOf('--'); const pn = rest.find(a => !a.startsWith('-')); const p = st.pods.find(p => p.name === pn && p.ns === ns)
+    const i = rest.indexOf('--'); const pn = rest.find(a => !a.startsWith('-'))
+    let p = st.pods.find(p => p.name === pn && p.ns === ns)
+    if (!p && /^(deploy|deployment)\//.test(pn ?? '')) { const dn = pn!.split('/')[1]; if (!st.deploys.some(d => d.name === dn && d.ns === ns)) return { out: `Error from server (NotFound): deployments.apps "${dn}" not found`, err: true }; p = st.pods.find(x => x.ns === ns && rsOf(st, x)?.deploy === dn && isUp(x)) }
     if (!p) return { out: `Error from server (NotFound): pods "${pn ?? ''}" not found`, err: true }
     if (i < 0) return { out: 'error: you must specify at least one command for the container (nach `--`)', err: true }
     const c = rest.slice(i + 1).join(' ')

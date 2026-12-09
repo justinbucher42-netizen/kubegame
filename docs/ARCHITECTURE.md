@@ -18,7 +18,7 @@ src/
     sourceMap.ts   alle 90 Quellseiten + 18 Zonen (Lernziele, Stufe, Voraussetzungen)
     z01/           Sektor 01: m11…m18.ts + boss.ts
     z02/           Sektor 02: m21…m25.ts + boss.ts
-    z03…z07/       Sektoren 03–07 (je mNx.ts + boss.ts + index.ts)
+    z03…z08/       Sektoren 03–08 (je mNx.ts + boss.ts + index.ts)
     index.ts       Registry – hier neue Zonen eintragen
   sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI; Workloads.tsx, Network.tsx, Declarative.tsx, Scheduling.tsx, Resources.tsx)
   ui/          Seiten und Aufgaben-Engine (tasks.tsx: 10 Aufgabentypen)
@@ -73,3 +73,9 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - `core/rollout.ts`: Strategie (maxSurge/maxUnavailable-Auflösung), Rollout-Planung, `imageFault`, Usage-Formatierung.
 - `core/kubesim.ts`: Revisionen je Deployment (ReplicaSet pro Pod-Template-Hash), `rollout status|history|undo|restart`, `annotate` (change-cause), `top node|pod`, metrics-server-Addon, `logs` (-c, --previous, --all-containers, -l, --tail). Goals `rollout` und `metrics`; Platzhalter `<bad:NAME>`.
 - `sims/Observability.tsx`: Diagramme `metrics-pipeline`, `log-paths`, `rollout-strategy`, `rollout-history`.
+
+## Sektor 8: Konfiguration
+- `core/config.ts`: ConfigMap/Secret-Typen, Base64 (Go-ähnliche Fehleroffsets), Namens-/Schlüsselprüfung, `resolveEnv` (envFrom/env-Vorrang, fehlende Quellen), Mini-Shell und Container-Laufzeit (`runContainer`, command/args-Regeln, `$(VAR)`-Expansion), Default-Images.
+- `core/kubesim.ts`: `applyConfig` am Ende von `reconcile` (CreateContainerConfigError, ContainerCreating/FailedMount, CrashLoopBackOff, Completed), `typeCheck` (Zahl statt String), `createCfg`/`cfgObjectOp`, `get/describe` für cm/secret, Pipes (`base64`, `grep`, `| kubectl apply -f -`), `exec deploy/NAME`, `sed` mit Anführungszeichen.
+- `core/sched.ts`: PodSpec um `env`, `envFrom`, `mounts`, `restartPolicy` erweitert.
+- `sims/Config.tsx`: Diagramme `cmd-args`, `cfg-inject`, `enc-order`. Tests: `core/simconfig.test.ts`.

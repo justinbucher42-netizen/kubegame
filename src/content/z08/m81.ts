@@ -1,0 +1,266 @@
+import type { Mission } from '../../core/types'
+
+const SLEEPER = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: ubuntu-sleeper-pod\nspec:\n  containers:\n    - name: ubuntu-sleeper\n      image: ubuntu-sleeper\n      args: ["10"]\n'
+const GREETER = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: greeter\nspec:\n  restartPolicy: Never\n  containers:\n  - name: greeter\n    image: busybox\n    command: ["echo"]\n    args: ["Hallo $GREETING"]\n    env:\n    - name: GREETING\n      value: Welt\n'
+const CLIENT = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: client\nspec:\n  containers:\n  - name: client\n    image: mysql-client\n'
+const WEBAPP = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: simple-webapp-color\nspec:\n  containers:\n  - name: simple-webapp-color\n    image: simple-webapp-color\n    ports:\n      - containerPort: 8080\n    env:\n      - name: APP_COLOR\n        value: pink\n'
+
+export const m81: Mission = {
+  id: 'm-8-1', zoneId: 'z08', order: 1, title: 'Anwendungen konfigurieren', sourceId: '4.2', difficulty: 2, minutes: 30,
+  alert: 'CONFIG-VAULT · Die Terminals im Vault starten – und beenden sich sofort wieder. Jemand hat ihnen den falschen Befehl mitgegeben.',
+  briefing: 'Ein Container ist **kein kleiner Rechner**, sondern ein **Prozess**: Er lebt genau so lange, wie sein Hauptprogramm läuft. Welches Programm startet, bestimmen `ENTRYPOINT` und `CMD` im Image – und im Pod überschreibst du sie mit **`command`** und **`args`**. Dazu kommen **Umgebungsvariablen** (`env`) als einfachste Art, einer Anwendung Einstellungen mitzugeben. Du lernst die Regeln, die Fallen (Zahlen statt Strings, `$VAR` gegenüber `$(VAR)`, Container, die sich sofort beenden) und wo die Quelle ungenau ist.',
+  concepts: [
+    { id: 'cfg.lifecycle', title: 'Container = Prozess', skill: 'configuration', summary: 'Ein Container läuft nur, solange sein **Hauptprozess** läuft (PID 1). Endet der Prozess, endet der Container – `docker run ubuntu` beendet sich sofort, weil die Shell `bash` ohne Terminal nichts zu tun hat. In Kubernetes entscheidet danach die **`restartPolicy`** (Standard `Always`), ob das kubelet neu startet: Ein kurzlebiges Programm landet so in **CrashLoopBackOff**, obwohl es mit Exit-Code 0 endete.' },
+    { id: 'cfg.cmdargs', title: 'command und args', skill: 'configuration', summary: '`ENTRYPOINT` = Programm, `CMD` = Standard-Argumente. Im Pod ersetzt **`command`** den ENTRYPOINT und **`args`** das CMD. Nur `args`: ENTRYPOINT bleibt. **`command` ohne `args`: das CMD des Images entfällt** (es läuft nur der Befehl). Beide Felder sind **Listen von Strings** – Programm und Parameter gehören in getrennte Einträge (`["sleep", "5"]`, nicht `["sleep 5"]`).' },
+    { id: 'cfg.env', title: 'Umgebungsvariablen (env)', skill: 'configuration', summary: '`env` ist eine **Liste** von Einträgen mit `name` und `value`. Werte müssen **Strings** sein (`value: "8080"`, nicht `8080`). Eine Variable gilt ab Containerstart und ändert sich im laufenden Container nicht. Mehrere Quellen: explizites `env` gewinnt vor `envFrom`.' },
+    { id: 'cfg.expand', title: '$(VAR) in command/args', skill: 'configuration', summary: 'In `command`/`args` startet **keine Shell**: `$GREETING` bleibt Text. Kubernetes ersetzt `$(GREETING)` (runde Klammern) durch den Wert einer Variable **desselben Containers**; `$$(GREETING)` ergibt das wörtliche `$(GREETING)`. Wer Shell-Ausdrücke braucht, ruft `sh -c "…"` auf. *(Ergänzung zur Quelle, aus der Kubernetes-Dokumentation.)*' },
+    { id: 'cfg.valuefrom', title: 'Werte aus ConfigMap und Secret (valueFrom)', skill: 'configuration', summary: 'Statt `value:` steht `valueFrom:` mit **`configMapKeyRef`** oder **`secretKeyRef`** (je `name` + `key`). Faustregel der Quelle: **ConfigMap** für unkritische Einstellungen, **Secret** für Sensibles. Feste Klartext-Werte im Pod eignen sich nur für Statisches, das in jeder Umgebung gleich ist.' },
+  ],
+  theory: [
+    {
+      title: 'Warum sich Container beenden', level: 'basics',
+      blocks: [
+        { t: 'callout', kind: 'why', title: 'Das Problem', md: 'Du startest `docker run ubuntu` – und der Container ist sofort wieder weg. Kein Fehler: Ein Container ist ein **Prozess in einer Box**. Das Image `ubuntu` startet `bash`; ohne Terminal findet die Shell keine Eingabe und beendet sich – und damit den Container.' },
+        { t: 'code', lang: 'bash', code: 'docker run ubuntu               # beendet sich sofort\ndocker ps -a                    # …taucht nur als "Exited" auf\ndocker run ubuntu sleep 5       # anderer Befehl: schläft 5 s, endet dann', caption: 'Der Befehl hinter dem Image überschreibt das Standardprogramm' },
+        { t: 'text', md: 'Dauerhaft machen wir das mit einem eigenen Image. In der **Shell-Form** steht der Befehl als Text, in der **JSON-Form** als Liste – dort ist der erste Eintrag das **Programm**, jeder weitere ein **Argument**:' },
+        { t: 'code', lang: 'text', code: 'CMD sleep 5              # Shell-Form\nCMD ["sleep", "5"]       # JSON-Form (empfohlen)\nCMD ["sleep 5"]          # FALSCH: sucht ein Programm namens "sleep 5"', caption: 'Programm und Parameter nie in einem Eintrag' },
+        { t: 'callout', kind: 'source', title: 'Kleine Fehler in der Quelle', md: 'Die Dockerfiles der Quelle schreiben `FROM Ubuntu` – Image-Namen müssen **kleingeschrieben** sein (`FROM ubuntu`). Außerdem funktioniert `docker run ubuntu-sleeper sleep 10` nur mit der CMD-Variante; mit `ENTRYPOINT ["sleep"]` wäre es `sleep sleep 10`. Die Quelle meint das später auch genau so: bei ENTRYPOINT genügt `docker run ubuntu-sleeper 10`.' },
+      ],
+    },
+    {
+      title: 'ENTRYPOINT und CMD gemeinsam', level: 'basics',
+      blocks: [
+        { t: 'text', md: '**`ENTRYPOINT`** legt das **Programm** fest, **`CMD`** liefert dessen **Standard-Argumente**. Zusammen ergeben sie die Befehlszeile; was man hinter `docker run IMAGE` anhängt, ersetzt nur das `CMD`:' },
+        { t: 'code', lang: 'text', code: 'FROM ubuntu\nENTRYPOINT ["sleep"]\nCMD ["5"]', caption: 'ubuntu-sleeper: ohne Angabe 5 Sekunden, mit Angabe die gewünschte Zeit' },
+        { t: 'code', lang: 'bash', code: 'docker run ubuntu-sleeper            # sleep 5\ndocker run ubuntu-sleeper 10         # sleep 10 (ersetzt CMD)\ndocker run --entrypoint sleep2.0 ubuntu-sleeper 10   # ersetzt den ENTRYPOINT', caption: 'Nur ENTRYPOINT ohne CMD: `sleep` allein → „missing operand“' },
+        { t: 'callout', kind: 'pitfall', title: 'Fehlerbild „missing operand“', md: 'Ohne `CMD` und ohne Argument läuft `sleep` allein und bricht mit `sleep: missing operand` ab. Deshalb legt man mit `CMD ["5"]` einen **Standardwert** fest.' },
+      ],
+    },
+    {
+      title: 'command und args im Pod', level: 'basics',
+      blocks: [
+        { t: 'diagram', id: 'cmd-args', caption: 'Setze `command` und `args` – achte auf die ausgeführte Befehlszeile (und auf den Fall „nur command“).' },
+        { t: 'text', md: 'Im Pod entsprechen sich die Felder so: **`command` ↔ `ENTRYPOINT`**, **`args` ↔ `CMD`**. Alles, was man bei Docker hinter das Image schreibt, gehört in `args`:' },
+        { t: 'code', lang: 'yaml', code: 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: ubuntu-sleeper-pod\nspec:\n  containers:\n    - name: ubuntu-sleeper\n      image: ubuntu-sleeper\n      args: ["10"]          # ersetzt CMD ["5"]\n      # command: ["sleep2.0"]   # würde den ENTRYPOINT ersetzen', caption: 'Pod aus der Quelle' },
+        { t: 'compare', head: ['command', 'args', 'Ergebnis'], rows: [
+          ['—', '—', 'ENTRYPOINT + CMD des Images'],
+          ['—', '`["10"]`', 'ENTRYPOINT + `10`'],
+          ['`["echo"]`', '—', '**nur** `echo` (CMD entfällt!)'],
+          ['`["echo"]`', '`["hi"]`', '`echo hi`'],
+        ], caption: 'Die Regeln aus der Kubernetes-Dokumentation' },
+        { t: 'callout', kind: 'source', title: 'Fehler in der Quelle', md: '(1) Die Quelle sagt, der Pod mit `args: ["10"]` führe „einen **Fünf**-Sekunden-Schlaf“ aus – er schläft **10** Sekunden (args ersetzt das CMD `5`). (2) „Das Feld `command` überschreibt **nicht** das CMD“ ist verkürzt: Setzt man `command`, **entfällt das CMD** des Images ebenfalls – es sei denn, man gibt `args` an. (3) Den Pod aus dem Beispiel lässt die Quelle ohne `restartPolicy`: Er schläft, endet mit Exit-Code 0 – und das kubelet startet ihn wegen `Always` **immer wieder**.' },
+        { t: 'callout', kind: 'pitfall', title: 'Typfehler', md: '`args: [10]` ist eine Zahl – der API-Server lehnt ab (`cannot unmarshal number into Go struct field Container.spec.containers.args of type string`). Immer **Strings**: `["10"]`.' },
+      ],
+    },
+    {
+      title: 'Umgebungsvariablen', level: 'basics',
+      blocks: [
+        { t: 'code', lang: 'yaml', code: 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: simple-webapp-color\nspec:\n  containers:\n  - name: simple-webapp-color\n    image: simple-webapp-color\n    ports:\n      - containerPort: 8080\n    env:\n      - name: APP_COLOR\n        value: pink', caption: 'docker run -e APP_COLOR=pink  →  env im Pod' },
+        { t: 'text', md: '`env` ist eine **Liste**: Jedes Element beginnt mit `-` und hat `name` und `value`. Das Gegenstück zu `docker run -e`.' },
+        { t: 'callout', kind: 'source', title: 'Fehler in der Quelle', md: 'Das Schema der Quelle zeigt `- name: APP_COLOR` und darunter **eigenständig** `- value: pink` – das wären **zwei** Listenelemente, das zweite ohne `name`. Richtig ist **ein** Element: `- name: APP_COLOR` und eine Zeile tiefer, auf gleicher Höhe wie `name`, `value: pink`.' },
+        { t: 'callout', kind: 'pitfall', title: 'Env-Werte sind Strings', md: '`value: 8080` oder `value: true` wird abgelehnt (`cannot unmarshal number into Go struct field EnvVar.spec.containers.env.value of type string`). Setze Anführungszeichen: `value: "8080"`.' },
+        { t: 'code', lang: 'yaml', code: '# Klartext\nenv:\n  - name: APP_COLOR\n    value: pink\n\n# aus einer ConfigMap\nenv:\n  - name: APP_COLOR\n    valueFrom:\n      configMapKeyRef:      # → nächste Mission\n        name: app-config\n        key: APP_COLOR\n\n# aus einem Secret\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: app-secret\n        key: DB_Password', caption: 'Drei Wege, einen Wert zu setzen' },
+      ],
+    },
+    {
+      title: 'Welche Quelle wofür?', level: 'advanced',
+      blocks: [
+        { t: 'compare', head: ['Wert', 'Wohin', 'Warum'], rows: [
+          ['Feste, überall gleiche Einstellung (`APP_MODE=prod`)', '`value:` im Pod', 'einfach, gehört zur Anwendung'],
+          ['Umgebungsspezifisch, unkritisch (Hostname, Port, Log-Level)', '**ConfigMap**', 'zentral änderbar, nicht in jeder Pod-Datei'],
+          ['Passwörter, Tokens, Schlüssel', '**Secret**', 'eigene Zugriffsregeln, nicht in Pod-Dateien im Repo'],
+        ], caption: 'Faustregel der Quelle' },
+        { t: 'callout', kind: 'best', title: 'Reihenfolge der Quellen', md: 'Setzen mehrere Quellen dieselbe Variable, gewinnt das **explizite `env`** vor `envFrom` (Sammel-Import); bei mehreren `envFrom` die **spätere** Quelle. Variablen im Container werden beim **Start** fixiert – Änderungen an ConfigMap/Secret erreichen laufende Container nicht (mehr dazu in 4.3).' },
+        { t: 'callout', kind: 'debug', title: 'Prüfen im Container', md: '`kubectl exec POD -- printenv NAME` zeigt, was wirklich ankommt; `kubectl describe pod` listet die `Environment:`-Einträge (Secret-Werte werden dort nie angezeigt).' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm81-c1', kind: 'classify', concepts: ['cfg.cmdargs', 'cfg.lifecycle'],
+      prompt: 'Zu welchem **Pod-Feld** gehört die Docker-Entsprechung?',
+      categories: ['`command`', '`args`'],
+      items: [
+        { text: '`ENTRYPOINT` im Dockerfile', cat: 0, why: '`command` ersetzt den ENTRYPOINT.' },
+        { text: '`CMD` im Dockerfile', cat: 1, why: '`args` ersetzt das CMD.' },
+        { text: '`docker run --entrypoint sleep2.0 …`', cat: 0, why: 'Die Option überschreibt den ENTRYPOINT.' },
+        { text: 'Alles, was hinter `docker run IMAGE` angehängt wird (z. B. `10`)', cat: 1, why: 'Angehängte Argumente ersetzen das CMD.' },
+        { text: 'Legt das **Programm** fest (`sleep`)', cat: 0, why: 'Das ist die Rolle des ENTRYPOINT.' },
+        { text: 'Liefert den **Standardwert** der Argumente (`5`)', cat: 1, why: 'Das ist die Rolle des CMD.' },
+      ],
+      hint: 'ENTRYPOINT = Programm, CMD = dessen Argumente.',
+      explain: 'Merksatz: `command` ↔ ENTRYPOINT, `args` ↔ CMD. Die Namen unterscheiden sich, weil Kubernetes die Docker-Begriffe nicht übernimmt.',
+    },
+    {
+      id: 'm81-c2', kind: 'terminal', concepts: ['cfg.env', 'cfg.lifecycle'],
+      prompt: 'Der Pod `simple-webapp-color` läuft mit `env: APP_COLOR=pink`. Lies im **laufenden Container** den Wert der Variable `APP_COLOR` aus (nur diese eine Variable).',
+      accept: ['^kubectl exec (-it? )?simple-webapp-color -- printenv APP_COLOR$', '^kubectl exec simple-webapp-color -- sh -c echo \\$APP_COLOR$'],
+      example: 'kubectl exec simple-webapp-color -- printenv APP_COLOR',
+      output: 'pink',
+      near: [{ re: '^kubectl describe pod', msg: '`describe` zeigt die *Konfiguration*; gefragt ist der Wert, der im Container ankommt (`exec`).' }, { re: '^kubectl logs', msg: '`logs` zeigt die Programmausgabe, nicht direkt die Umgebung.' }, { re: '^kubectl exec simple-webapp-color -- (env|printenv)$', msg: 'Das zeigt **alle** Variablen – gefragt ist nur `APP_COLOR` (`printenv APP_COLOR`).' }],
+      hint: '`kubectl exec POD -- printenv NAME`.',
+      explain: '`printenv NAME` gibt genau eine Variable aus; ohne Namen alle. Praktisch, um zu prüfen, ob `env`/`envFrom` das Gewünschte liefern.',
+    },
+    {
+      id: 'm81-c3', kind: 'lab', concepts: ['cfg.lifecycle', 'cfg.cmdargs'],
+      prompt: 'Das Beispiel der Quelle: `sleeper.yml` startet den Pod `ubuntu-sleeper-pod` mit `args: ["10"]`. Wende die Datei an und beobachte mit `get pods` und `describe pod`, was **wirklich** passiert (Status, Neustarts, *Exit Code*). Korrigiere dann die Datei: Der Pod soll **einmal laufen und danach als `Completed` stehen bleiben** (`restartPolicy: Never`). Pod-Spezifikationen sind unveränderlich – lösche den alten Pod und wende die korrigierte Datei an.',
+      seed: { files: { 'sleeper.yml': { text: SLEEPER, kind: 'Pod' } } },
+      goals: [
+        { text: 'Du hast die Datei angewendet', goal: { t: 'ran', re: '^kubectl apply -f sleeper\\.yml$' } },
+        { text: 'Du hast den Pod beschrieben (Exit Code lesen)', goal: { t: 'ran', re: '^kubectl describe pod ubuntu-sleeper-pod$' } },
+        { text: 'Der Pod ist `Completed`', goal: { t: 'podStatus', pod: 'ubuntu-sleeper-pod', status: 'Completed' } },
+      ],
+      solution: ['kubectl apply -f sleeper.yml', 'kubectl get pods', 'kubectl describe pod ubuntu-sleeper-pod', 'kubectl delete pod ubuntu-sleeper-pod', "sed -i 's/spec:/spec:\\n  restartPolicy: Never/' sleeper.yml", 'kubectl apply -f sleeper.yml', 'kubectl get pods'],
+      hint: 'Mit dem Standard `restartPolicy: Always` startet das kubelet einen beendeten Container immer neu → `CrashLoopBackOff`, obwohl der Exit Code 0 war. `Never` lässt ihn beendet stehen.',
+      explain: 'Der Container tut genau, was er soll – er schläft 10 s und endet. Nur `Always` verlangt ein Dauerprogramm. Für einmalige Aufgaben nimmt man `restartPolicy: Never`/`OnFailure` (oder gleich einen Job, später). Die Quelle erwähnt das nicht.',
+    },
+    {
+      id: 'm81-c4', kind: 'lab', concepts: ['cfg.expand', 'cfg.cmdargs', 'cfg.env'],
+      prompt: 'Der Pod `greeter` (`greeter.yml`) soll „**Hallo Welt**“ ausgeben (Variable `GREETING=Welt`). Wende die Datei an und lies das Log: Es steht dort etwas anderes! Korrigiere die Datei mit `sed -i` (die Variable wird von **Kubernetes** ersetzt, nicht von einer Shell), lösche den Pod, wende erneut an und prüfe das Log.',
+      seed: { files: { 'greeter.yml': { text: GREETER, kind: 'Pod' } } },
+      goals: [
+        { text: 'Du hast das fehlerhafte Log gesehen', goal: { t: 'ran', re: '^kubectl logs greeter$' } },
+        { text: 'Das Log lautet „Hallo Welt“', goal: { t: 'podOut', pod: 'greeter', re: '^Hallo Welt$' } },
+      ],
+      solution: ['kubectl apply -f greeter.yml', 'kubectl logs greeter', 'kubectl delete pod greeter', "sed -i 's/$GREETING/$(GREETING)/' greeter.yml", 'kubectl apply -f greeter.yml', 'kubectl logs greeter'],
+      hint: 'Ohne Shell gilt in `args` die Schreibweise `$(NAME)` mit **runden** Klammern.',
+      explain: '`command: ["echo"]` startet `echo` direkt, **ohne Shell**: `$GREETING` bleibt wörtlicher Text. Kubernetes selbst ersetzt `$(GREETING)` durch den Wert der Variable. Alternativ: `command: ["sh","-c"]` und die Shell machen lassen.',
+    },
+    {
+      id: 'm81-c5', kind: 'lab', concepts: ['cfg.env', 'cfg.valuefrom'],
+      prompt: 'Der Pod `client` (`client.yml`, Image `mysql-client`) stürzt ab. Lies das **Log** (`logs client`), ergänze in der Datei mit `sed -i` die Variablen `DB_HOST=mysql` und `DB_USER=root` (als `env` direkt hinter der `image:`-Zeile), lösche den Pod und wende die Datei erneut an. Der Pod muss laufen.',
+      seed: { images: { 'mysql-client': { entrypoint: ['mysql-client'], server: true, needs: ['DB_HOST'], reads: ['DB_HOST', 'DB_USER'] } }, files: { 'client.yml': { text: CLIENT, kind: 'Pod' } } },
+      goals: [
+        { text: 'Du hast die Ursache im Log gelesen', goal: { t: 'ran', re: '^kubectl logs client$' } },
+        { text: '`client` läuft', goal: { t: 'podStatus', pod: 'client', status: 'Running' } },
+        { text: '`DB_HOST=mysql` im Container', goal: { t: 'podEnv', pod: 'client', key: 'DB_HOST', value: 'mysql' } },
+        { text: '`DB_USER=root` im Container', goal: { t: 'podEnv', pod: 'client', key: 'DB_USER', value: 'root' } },
+      ],
+      solution: ['kubectl apply -f client.yml', 'kubectl logs client', 'kubectl delete pod client', "sed -i 's/image: mysql-client/image: mysql-client\\n    env:\\n    - name: DB_HOST\\n      value: mysql\\n    - name: DB_USER\\n      value: root/' client.yml", 'kubectl apply -f client.yml', 'kubectl logs client'],
+      hint: '`env:` steht auf gleicher Höhe wie `image:` (4 Leerzeichen) und enthält eine **Liste** mit `name`/`value`-Paaren.',
+      explain: 'Die Anwendung verlangt `DB_HOST` und beendet sich ohne – das steht im Log. Die Einstellung kommt per `env`; später kommt sie aus ConfigMap und Secret, statt in jeder Pod-Datei zu stehen.',
+    },
+    {
+      id: 'm81-c6', kind: 'yaml', concepts: ['cfg.env', 'cfg.cmdargs'],
+      prompt: 'Dieser Pod wird abgelehnt oder tut nicht, was er soll. Finde **vier** Fehler (Schemata teils aus der Quelle).',
+      code: 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: ubuntu-sleeper-pod\nspec:\n  containers:\n  - name: ubuntu-sleeper\n    image: ubuntu-sleeper\n    command: ["sleep 5"]\n    args: [10]\n    env:\n    - name: APP_COLOR\n    - value: pink\n    - name: APP_PORT\n      value: 8080',
+      bugs: [
+        { line: 9, why: 'Programm und Argument stehen in **einem** Eintrag – Kubernetes sucht ein Programm namens „sleep 5“. Aufteilen: `command: ["sleep"]` (und die Zeit in `args`).', fixes: ['    command: ["sleep 5"]', '    command: ["sleep"]', '    command: sleep 5'], fix: 1 },
+        { line: 10, why: '`10` ist eine **Zahl**; `args` verlangt Strings: `["10"]`.', fixes: ['    args: [10]', '    args: ["10"]', '    args: 10'], fix: 1 },
+        { line: 13, why: '`value` ist ein **eigenes** Listenelement ohne `name` – es gehört ins selbe Element wie `name: APP_COLOR` (ohne Bindestrich).', fixes: ['    - value: pink', '      value: pink', '    value: pink'], fix: 1 },
+        { line: 15, why: 'Env-Werte müssen **Strings** sein: `value: "8080"`.', fixes: ['      value: 8080', '      value: "8080"', '      value: 8080s'], fix: 1 },
+      ],
+      hint: 'Zwei Zeilen mit Datentypen, eine mit Listenstruktur, eine mit Programm + Argument.',
+      explain: 'Listen von Strings, ein Env-Eintrag = ein Listenelement mit `name` und `value`, und alle Werte als Strings: Das fängt die meisten Fehler bei `command`/`args`/`env` ab.',
+    },
+    {
+      id: 'm81-c7', kind: 'fill', concepts: ['cfg.cmdargs', 'cfg.lifecycle'],
+      prompt: 'Vervollständige: Der Pod soll `ping localhost` ausführen und danach nicht neu gestartet werden. Das Image hat `ENTRYPOINT ["sleep"]`, `CMD ["5"]`.',
+      template: 'spec:\n  {0}\n  containers:\n  - name: pinger\n    image: ubuntu-sleeper\n    {1}: ["ping"]\n    {2}: ["localhost"]',
+      blanks: [
+        { options: ['restartPolicy: Never', 'restartPolicy: Always', 'restart: false'], correct: 0, why: '`Never` verhindert, dass das kubelet den beendeten Container wieder startet (Feldname `restartPolicy` auf Pod-Ebene).' },
+        { options: ['entrypoint', 'command', 'cmd'], correct: 1, why: '`command` ersetzt den ENTRYPOINT (`sleep` → `ping`). Ein Feld `entrypoint` gibt es in Kubernetes nicht.' },
+        { options: ['cmd', 'args', 'parameters'], correct: 1, why: '`args` ersetzt das CMD (`5` → `localhost`).' },
+      ],
+      hint: 'Namen der Felder in Kubernetes, nicht die Docker-Begriffe.',
+      explain: '`command`/`args` heißen in Kubernetes anders als `ENTRYPOINT`/`CMD`; `restartPolicy` steht auf Pod-Ebene, nicht am Container.',
+    },
+    {
+      id: 'm81-c8', kind: 'choice', concepts: ['cfg.cmdargs'],
+      prompt: 'Das Image hat `ENTRYPOINT ["sleep"]` und `CMD ["5"]`. Der Pod setzt **nur** `command: ["echo"]` (kein `args`). Was wird ausgeführt?',
+      options: [
+        { text: '`echo` – ohne Argumente (das CMD `5` entfällt)', why: '' },
+        { text: '`echo 5`', why: 'Das CMD des Images wird verworfen, sobald `command` gesetzt ist.' },
+        { text: '`sleep 5` – `command` überschreibt das CMD nicht', why: 'Das behauptet die Quelle verkürzt – `command` ersetzt den ENTRYPOINT, und dann gilt das Image-CMD nicht mehr.' },
+        { text: 'Der Pod wird abgelehnt: `command` braucht immer `args`', why: 'Beide Felder sind unabhängig.' },
+      ],
+      correct: 0, hint: 'Setzt man `command`, gibt es keinen „Rest“ des Images mehr.',
+      explain: 'Regel der Kubernetes-Dokumentation: command gesetzt, args nicht → nur command. Nur args gesetzt → ENTRYPOINT + args. Beide → command + args.',
+    },
+    {
+      id: 'm81-c9', kind: 'order', concepts: ['cfg.lifecycle', 'cfg.cmdargs'],
+      prompt: 'Bringe in die richtige Reihenfolge: Warum landet der Pod `ubuntu-sleeper-pod` (ohne `restartPolicy`) in **CrashLoopBackOff**?',
+      items: [
+        'Das kubelet startet den Container mit `sleep 10` (ENTRYPOINT + args)',
+        '`sleep` schläft 10 Sekunden und beendet sich mit Exit-Code 0',
+        'Der Hauptprozess ist weg – der Container endet',
+        'Die `restartPolicy` ist `Always` (Standard): Das kubelet startet ihn neu',
+        'Das wiederholt sich; das kubelet wartet immer länger zwischen den Starts',
+        '`kubectl get pods` zeigt `CrashLoopBackOff` mit steigenden Neustarts',
+      ],
+      hint: 'Prozess startet → endet → Policy → Neustart → Backoff.',
+      explain: 'Kein Absturz im engeren Sinn: Es ist die Kombination aus kurzlebigem Programm und `Always`. `Never`/`OnFailure` (oder ein Job) lösen das.',
+    },
+    {
+      id: 'm81-c10', kind: 'classify', concepts: ['cfg.valuefrom', 'cfg.env'],
+      prompt: 'Wohin gehört der Wert am besten?',
+      categories: ['Klartext im Pod (`value`)', 'ConfigMap', 'Secret'],
+      items: [
+        { text: '`APP_MODE=prod` – in jeder Umgebung gleich, Teil der Anwendung', cat: 0, why: 'Statisch und unkritisch.' },
+        { text: 'Hostname der Datenbank, je Umgebung verschieden', cat: 1, why: 'Umgebungsspezifisch, aber nicht geheim → ConfigMap.' },
+        { text: 'Datenbank-Passwort', cat: 2, why: 'Sensibel → Secret.' },
+        { text: 'Log-Level (`info`/`debug`), wird je Umgebung angepasst', cat: 1, why: 'Zentral änderbar, unkritisch.' },
+        { text: 'API-Token für einen externen Dienst', cat: 2, why: 'Zugangsdaten → Secret.' },
+        { text: 'Port, auf dem der Container lauscht (`8080`)', cat: 0, why: 'Hängt am Image/Container, nicht an der Umgebung.' },
+      ],
+      hint: 'Sensibel? Je Umgebung verschieden?',
+      explain: 'Die Quelle: ConfigMaps für Unkritisches, Secrets für Sensibles; einfache, feste Werte dürfen direkt im Pod stehen.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm81-q1', kind: 'diagnose', concepts: ['cfg.lifecycle', 'cfg.cmdargs'],
+      prompt: 'Der Pod `ubuntu-sleeper-pod` startet immer wieder neu, aber nichts scheint kaputt zu sein. Finde die Ursache.',
+      scenario: 'Pod aus der Quelle: Image `ubuntu-sleeper` (`ENTRYPOINT ["sleep"]`, `CMD ["5"]`), `args: ["10"]`. Im Cluster steht er seit Minuten auf `CrashLoopBackOff`.',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl get pod ubuntu-sleeper-pod', re: '^kubectl get pods? ubuntu-sleeper-pod$', out: 'NAME                 READY   STATUS             RESTARTS      AGE\nubuntu-sleeper-pod   0/1     CrashLoopBackOff   5 (40s ago)   4m', clue: true },
+        { label: 'kubectl describe pod ubuntu-sleeper-pod', re: '^kubectl describe pod ubuntu-sleeper-pod$', out: 'Containers:\n  ubuntu-sleeper:\n    Args:\n      10\n    State:          Waiting\n      Reason:       CrashLoopBackOff\n    Last State:     Terminated\n      Reason:       Completed\n      Exit Code:    0\nRestart Count:  5', clue: true },
+        { label: 'kubectl logs ubuntu-sleeper-pod', re: '^kubectl logs ubuntu-sleeper-pod$', out: '(keine Ausgabe)' },
+        { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME           STATUS   ROLES           AGE\nminikube       Ready    control-plane   2d' },
+        { label: 'kubectl get pod ubuntu-sleeper-pod -o yaml', re: '^kubectl get pods? ubuntu-sleeper-pod -o yaml$', out: '…\nspec:\n  containers:\n  - args:\n    - "10"\n    image: ubuntu-sleeper\n  restartPolicy: Always\n…', clue: true },
+      ],
+      question: 'Was ist die Ursache?',
+      options: [
+        { text: 'Das Programm endet nach 10 Sekunden normal (Exit-Code 0), `restartPolicy: Always` startet es aber ständig neu.', why: '' },
+        { text: 'Das Image fehlt: `ImagePullBackOff` wäre der Status.', why: 'Der Container läuft ja – es gibt Neustarts und einen Exit-Code.' },
+        { text: '`args: ["10"]` ist ungültig, weil Argumente Zahlen sein müssen.', why: 'Umgekehrt: Strings sind Pflicht, und `"10"` ist ein String.' },
+        { text: 'Der Node ist nicht bereit.', why: 'Der Node ist `Ready`.' },
+      ],
+      correct: 0, hint: 'Exit Code 0 und `Last State: Completed`.',
+      explain: 'Das ist kein Absturz, sondern ein beendetes Programm. Lösung: `restartPolicy: Never` bzw. `OnFailure` – oder einen Job nutzen. Für Dauerläufer braucht das Programm einen Endlosprozess.',
+    },
+    {
+      id: 'm81-q2', kind: 'choice', concepts: ['cfg.expand', 'cfg.cmdargs'],
+      prompt: 'Pod mit `command: ["echo"]`, `args: ["Farbe: $APP_COLOR"]` und `env: APP_COLOR=pink`. Im Log steht `Farbe: $APP_COLOR`. Warum – und was ist der kürzeste Fix?',
+      options: [
+        { text: 'Es läuft keine Shell; Kubernetes ersetzt nur die Schreibweise `$(APP_COLOR)`. Fix: `args: ["Farbe: $(APP_COLOR)"]`.', why: '' },
+        { text: 'Die Variable wurde nicht gesetzt; `env` muss unter `command` stehen.', why: 'Die Variable ist gesetzt – nur wird sie in `args` nicht als `$APP_COLOR` ersetzt.' },
+        { text: '`echo` unterstützt keine Variablen; man braucht `printenv`.', why: 'Es liegt nicht an `echo`, sondern an fehlender Shell-Expansion.' },
+        { text: 'Das Dollarzeichen muss mit `\\$` maskiert werden.', why: 'Maskieren würde das Problem nicht lösen: Es gibt keine Shell, die etwas ersetzen könnte.' },
+      ],
+      correct: 0, hint: 'Wer ersetzt Variablen, wenn kein Shell-Prozess läuft?',
+      explain: 'Das kubelet ersetzt `$(VAR)` in `command`/`args`; `$VAR` ist nur in einer Shell (`sh -c`) etwas Besonderes.',
+    },
+    {
+      id: 'm81-q3', kind: 'multi', concepts: ['cfg.env', 'cfg.valuefrom', 'cfg.cmdargs'],
+      prompt: 'Welche Aussagen zu `env`, `command` und `args` sind richtig?',
+      options: [
+        { text: '`env` ist eine **Liste** aus Einträgen mit `name` und `value` (oder `valueFrom`).', correct: true, why: 'Jeder Eintrag beginnt mit `-`.' },
+        { text: '`value: 3306` ist gültig, YAML erkennt Zahlen automatisch.', correct: false, why: 'Env-Werte müssen Strings sein: `"3306"`.' },
+        { text: 'Mit `valueFrom` kann ein Wert aus einer ConfigMap (`configMapKeyRef`) oder einem Secret (`secretKeyRef`) kommen.', correct: true, why: 'Beide Varianten gibt es – statt `value`.' },
+        { text: '`command` ersetzt den ENTRYPOINT, `args` das CMD des Images.', correct: true, why: 'Die Kernregel.' },
+        { text: 'Eine einmal gesetzte Umgebungsvariable ändert sich im laufenden Container, wenn die ConfigMap geändert wird.', correct: false, why: 'Env-Werte werden beim Start fixiert.' },
+      ],
+      hint: 'Zwei Aussagen stimmen nicht.',
+      explain: 'Strings, Listen, Startzeitpunkt: drei Dinge, die bei `env` immer wieder überraschen.',
+    },
+  ],
+  reward: { xp: 280, credits: 90, item: 'Befehlsring', lore: 'Die Terminals im Vault laufen wieder: Du weißt, welcher Prozess läuft, warum er endet – und wie du ihm Einstellungen mitgibst. Aber hundert Pod-Dateien mit denselben `env`-Blöcken? Dafür gibt es ConfigMaps.' },
+  summary: [
+    'Ein Container ist ein **Prozess**: Er endet mit seinem Hauptprogramm. Mit `restartPolicy: Always` (Standard) wird auch ein **sauber beendetes** Programm neu gestartet → `CrashLoopBackOff`.',
+    '**`command` ↔ ENTRYPOINT, `args` ↔ CMD**; nur `args` → ENTRYPOINT bleibt; **`command` ohne `args`** → CMD entfällt. Einträge sind **Listen von Strings** – Programm und Parameter getrennt.',
+    '`env` ist eine **Liste** (`name`+`value`), Werte **Strings** (`"8080"`); `valueFrom` verweist auf ConfigMap/Secret. Variablen sind ab Containerstart **fixiert**; `$(VAR)` (nicht `$VAR`) wird in `command`/`args` ersetzt.',
+    'Fehler der Quelle: Beispiel schläft **10** s (nicht 5), `command` verwirft auch das CMD, das `env`-Schema ist ein Listenelement (nicht zwei).',
+  ],
+}

@@ -82,9 +82,9 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [4.2](https://smcgown.com/blog/kubernetes/4-2-configuring-applications/) | Anwendungen konfigurieren | Grundlagen | ●●○○○ | command/args vs. ENTRYPOINT/CMD; Umgebungsvariablen | command, args, env | 1.9 |
-| ⬜ | [4.3](https://smcgown.com/blog/kubernetes/4-3-configuring-configmaps/) | ConfigMaps | Grundlagen | ●●○○○ | Konfiguration entkoppeln, env/envFrom/Volume | ConfigMap | 4.2 |
-| ⬜ | [4.4](https://smcgown.com/blog/kubernetes/4-4-configuring-secrets/) | Secrets | Produktion | ●●●○○ | Base64 ist keine Verschlüsselung; Encryption at Rest | Secret, base64, EncryptionConfiguration | 4.3, 1.3 |
+| ✅ | [4.2](https://smcgown.com/blog/kubernetes/4-2-configuring-applications/) | Anwendungen konfigurieren | Grundlagen | ●●○○○ | command/args vs. ENTRYPOINT/CMD; Umgebungsvariablen | command, args, env | 1.9 |
+| ✅ | [4.3](https://smcgown.com/blog/kubernetes/4-3-configuring-configmaps/) | ConfigMaps | Grundlagen | ●●○○○ | Konfiguration entkoppeln, env/envFrom/Volume | ConfigMap | 4.2 |
+| ✅ | [4.4](https://smcgown.com/blog/kubernetes/4-4-configuring-secrets/) | Secrets | Produktion | ●●●○○ | Base64 ist keine Verschlüsselung; Encryption at Rest | Secret, base64, EncryptionConfiguration | 4.3, 1.3 |
 
 ## Sektor 9 · Pod-Muster – Multi-Container, Init, Self-Healing
 
