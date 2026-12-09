@@ -61,7 +61,7 @@ export function newSim(seed: LabSeed = {}): SimState {
     t: 0, seq: 0, curlSeq: 0, ctxNs: seed.ctxNs ?? 'default', namespaces: [...SYS_NS, ...(seed.namespaces ?? [])],
     nodes: seed.nodes ? seed.nodes.map((n, i) => mkNode(n.name, n.role ?? 'worker', i, n.labels, n.taints, n)) : [mkNode('minikube', 'control-plane', 0), mkNode('minikube-m02', 'worker', 1)],
     noScheduler: !!seed.noScheduler,
-    deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: seed.files ?? {},
+    deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: structuredClone(seed.files ?? {}),
   }
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
   for (const d of seed.deployments ?? []) { const ns = d.ns ?? 'default'; if (!st.namespaces.includes(ns)) st.namespaces.push(ns); st.deploys.push({ name: d.name, ns, image: d.image, container: baseName(d.image), replicas: d.replicas, labels: { ...(d.labels ?? { app: d.name }) }, created: 0 }) }

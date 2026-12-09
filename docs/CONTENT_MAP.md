@@ -64,11 +64,11 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [2.7](https://smcgown.com/blog/kubernetes/2-7-resource-requirements-and-limits/) | Ressourcen: Requests & Limits | Fortgeschritten | ●●●○○ | CPU/Memory requests, limits, LimitRange, ResourceQuota | requests, limits, OOMKill, Throttling, LimitRange | 1.9 |
-| ⬜ | [2.8](https://smcgown.com/blog/kubernetes/2-8-daemonsets/) | DaemonSets | Grundlagen | ●●○○○ | Ein Pod pro Knoten | DaemonSet | 1.10 |
-| ⬜ | [2.9](https://smcgown.com/blog/kubernetes/2-9-static-pods/) | Static Pods | Fortgeschritten | ●●●○○ | kubelet startet Pods aus Manifest-Verzeichnis ohne API-Server | static pod, staticPodPath, /etc/kubernetes/manifests | 1.7 |
-| ⬜ | [2.10](https://smcgown.com/blog/kubernetes/2-10-multiple-schedulers/) | Mehrere Scheduler | Produktion | ●●●●○ | Eigene Scheduler betreiben und Pods zuweisen (schedulerName) | schedulerName, leader-elect | 1.6 |
-| ⬜ | [2.11](https://smcgown.com/blog/kubernetes/2-11-configuring-scheduler-profiles/) | Scheduler-Profile | Produktion | ●●●●○ | Scheduling Framework: Extension-Points und Plugins | KubeSchedulerConfiguration, Plugins | 2.10 |
+| ✅ | [2.7](https://smcgown.com/blog/kubernetes/2-7-resource-requirements-and-limits/) | Ressourcen: Requests & Limits | Fortgeschritten | ●●●○○ | CPU/Memory requests, limits, LimitRange, ResourceQuota | requests, limits, OOMKill, Throttling, LimitRange | 1.9 |
+| ✅ | [2.8](https://smcgown.com/blog/kubernetes/2-8-daemonsets/) | DaemonSets | Grundlagen | ●●○○○ | Ein Pod pro Knoten | DaemonSet | 1.10 |
+| ✅ | [2.9](https://smcgown.com/blog/kubernetes/2-9-static-pods/) | Static Pods | Fortgeschritten | ●●●○○ | kubelet startet Pods aus Manifest-Verzeichnis ohne API-Server | static pod, staticPodPath, /etc/kubernetes/manifests | 1.7 |
+| ✅ | [2.10](https://smcgown.com/blog/kubernetes/2-10-multiple-schedulers/) | Mehrere Scheduler | Produktion | ●●●●○ | Eigene Scheduler betreiben und Pods zuweisen (schedulerName) | schedulerName, leader-elect | 1.6 |
+| ✅ | [2.11](https://smcgown.com/blog/kubernetes/2-11-configuring-scheduler-profiles/) | Scheduler-Profile | Produktion | ●●●●○ | Scheduling Framework: Extension-Points und Plugins | KubeSchedulerConfiguration, Plugins | 2.10 |
 
 ## Sektor 7 · Observability & Rollouts – Monitoring, Logs, Updates
 
