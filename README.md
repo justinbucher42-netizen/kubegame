@@ -13,4 +13,4 @@ node e2e/review.mjs
 scripts/e2e-snap.sh e2e/zone.mjs N [--full]  # Sektor N gegen eingefrorenen Snapshot testen (startet eigenen Vite-Server)
 ```
 
-Stand: Sektoren 01–08 komplett spielbar (je Missionen + Boss): Control Plane, Workloads, Services & Namespaces, Declarative Ops, Scheduling I, Scheduling II, Observability & Rollouts, Konfiguration. Die Sektoren 09–18 sind in der Weltkarte angelegt und im Codex › Quellenatlas dokumentiert; ihre Missionen sind noch nicht übertragen („versiegelt“). Details: `docs/CONTENT_MAP.md`, `docs/ARCHITECTURE.md`, `docs/PROJECT_STATUS.md`.
+Stand: Sektoren 01–09 komplett spielbar (je Missionen + Boss): Control Plane, Workloads, Services & Namespaces, Declarative Ops, Scheduling I, Scheduling II, Observability & Rollouts, Konfiguration, Pod-Muster (Multi-Container, InitContainers, Probes). Die Sektoren 10–18 sind in der Weltkarte angelegt und im Codex › Quellenatlas dokumentiert; ihre Missionen sind noch nicht übertragen („versiegelt“). Details: `docs/CONTENT_MAP.md`, `docs/ARCHITECTURE.md`, `docs/PROJECT_STATUS.md`.

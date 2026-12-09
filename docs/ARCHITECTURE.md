@@ -79,3 +79,10 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - `core/kubesim.ts`: `applyConfig` am Ende von `reconcile` (CreateContainerConfigError, ContainerCreating/FailedMount, CrashLoopBackOff, Completed), `typeCheck` (Zahl statt String), `createCfg`/`cfgObjectOp`, `get/describe` für cm/secret, Pipes (`base64`, `grep`, `| kubectl apply -f -`), `exec deploy/NAME`, `sed` mit Anführungszeichen.
 - `core/sched.ts`: PodSpec um `env`, `envFrom`, `mounts`, `restartPolicy` erweitert.
 - `sims/Config.tsx`: Diagramme `cmd-args`, `cfg-inject`, `enc-order`. Tests: `core/simconfig.test.ts`.
+
+## Sektor 9: Pod-Laufzeit (Multi-Container, Init, Probes)
+- `src/core/pods.ts`: zeitbasierte Container-Laufzeit je Pod (`CRt`: Zustand waiting/running/terminated, Exit, Neustarts, Backoff 10 s → 5 min, Probe-Zähler). `applyPods` läuft je virtueller Sekunde (`tickC`): initContainers nacheinander (`Init:i/N`, `Init:Error`, `Init:CrashLoopBackOff`), App-Container, Startup-/Liveness-/Readiness-Probes, Kill (Exit 137, Event `Killing`). `derive` setzt Status, `READY a/b`, Restarts. `promote` hebt gesäte Images (nur `st.images`) mit `http`/`tcp` auf diese Laufzeit.
+- `src/core/sched.ts`: `CSpec`/`ProbeSpec`/`PMount` – Container-, Init- und Volume-Spezifikation aus dem YAML (`cspecOf`, `probeOf`).
+- `src/core/config.ts`: erweiterte Mini-Shell (`until/while … do … done`, Redirects, Pipes, `tail -F`, `nslookup`, `git`) über `runContainer`/`execIn` mit Host-Callbacks (DNS, Dateien, Ports).
+- Neue Ziele (`LabGoal`): `podReady`, `podCs`, `probe`, `podRestarts`, `podOut` mit `container`, `endpoints`. Tests: `src/core/simpods.test.ts`.
+- `src/sims/Pods.tsx`: Diagramme `pod-share`, `init-flow`, `probe-sim` – sie führen reale Simulator-Läufe (`newSim`/`run`) aus, keine Attrappen.

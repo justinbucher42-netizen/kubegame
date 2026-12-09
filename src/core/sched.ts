@@ -207,7 +207,8 @@ export function specFromYaml(spec: YMap): PodSpec {
   {
     const vl = asList(spec.volumes).map(v => asMap(v)); const ic = asList(spec.initContainers).map(c => asMap(c))
     const anyProbe = [...cs, ...ic].some(c => c.livenessProbe || c.readinessProbe || c.startupProbe)
-    if (cs.length > 1 || ic.length || anyProbe) { out.rich = true; out.cs = cs.map(c => cspecOf(c, vl)); out.ics = ic.map(c => cspecOf(c, vl)); out.vols = vl.map(v => str(v.name) ?? '') }
+    if (cs.length > 1 || ic.length || anyProbe) out.rich = true
+    if (cs.length) { out.cs = cs.map(c => cspecOf(c, vl)); out.ics = ic.map(c => cspecOf(c, vl)); out.vols = vl.map(v => str(v.name) ?? '') }
   }
   if (cs.length) out.cnames = cs.map(c => ({ name: str(c.name) ?? '', image: str(c.image) ?? '' }))
   let rc = 0, rm = 0, lc: number | undefined, lm: number | undefined, withRes = 0

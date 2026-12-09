@@ -10,6 +10,7 @@ import { SchedSim } from './Scheduling'
 import { ResourceSim, NodeAgents, SchedPipeline } from './Resources'
 import { MetricsPipeline, LogPaths, RolloutStrategy, RolloutHistory } from './Observability'
 import { CommandArgs, ConfigInject, EncryptionOrder } from './Config'
+import { PodShare, InitFlow, ProbeSim } from './Pods'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -199,6 +200,9 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'log-paths': return <LogPaths />
     case 'rollout-strategy': return <RolloutStrategy />
     case 'rollout-history': return <RolloutHistory />
+    case 'pod-share': return <PodShare />
+    case 'init-flow': return <InitFlow />
+    case 'probe-sim': return <ProbeSim />
     case 'cmd-args': return <CommandArgs />
     case 'cfg-inject': return <ConfigInject />
     case 'enc-order': return <EncryptionOrder />

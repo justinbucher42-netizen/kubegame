@@ -90,9 +90,9 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [4.5](https://smcgown.com/blog/kubernetes/4-5-multi-container-pods/) | Multi-Container-Pods | Fortgeschritten | ●●●○○ | Sidecar, Adapter, Ambassador | sidecar, adapter, ambassador | 1.9 |
-| ⬜ | [4.6](https://smcgown.com/blog/kubernetes/4-6-initcontainers/) | InitContainers | Fortgeschritten | ●●●○○ | Vorbedingungen vor App-Start | initContainers | 4.5 |
-| ⬜ | [4.7](https://smcgown.com/blog/kubernetes/4-7-self-healing-applications/) | Self-Healing | Fortgeschritten | ●●●○○ | Probes und Restart-Policy | liveness, readiness, restartPolicy | 1.9 |
+| ✅ | [4.5](https://smcgown.com/blog/kubernetes/4-5-multi-container-pods/) | Multi-Container-Pods | Fortgeschritten | ●●●○○ | Sidecar, Adapter, Ambassador | sidecar, adapter, ambassador | 1.9 |
+| ✅ | [4.6](https://smcgown.com/blog/kubernetes/4-6-initcontainers/) | InitContainers | Fortgeschritten | ●●●○○ | Vorbedingungen vor App-Start | initContainers | 4.5 |
+| ✅ | [4.7](https://smcgown.com/blog/kubernetes/4-7-self-healing-applications/) | Self-Healing | Fortgeschritten | ●●●○○ | Probes und Restart-Policy | liveness, readiness, restartPolicy | 1.9 |
 
 ## Sektor 10 · Cluster-Wartung – Upgrades, Backup, Restore
 

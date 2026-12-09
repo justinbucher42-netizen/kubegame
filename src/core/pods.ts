@@ -271,8 +271,16 @@ function derive(st: SimState, p: SPod, rt: RichRt) {
   p.unready = !status && readyN < appC.length
   void apps; void st
 }
+/** Pods, deren Image einen Netzwerkdienst bereitstellt (`http`/`tcp`), brauchen die Zeit-Laufzeit ebenfalls (localhost, Probes per exec/wget). */
+export function promote(st: SimState) {
+  for (const p of st.pods) {
+    if (!p.spec || p.spec.rich || !p.spec.cs?.length || p.static) continue
+    if (p.spec.cs.some(c => { const d = st.images[baseName(c.image)]; return !!d && !!(d.http || d.tcp) })) p.spec = { ...p.spec, rich: true }
+  }
+}
 /** Schreibt alle „reichen“ Pods bis zur aktuellen virtuellen Zeit fort. */
 export function applyPods(st: SimState, ctx: PodCtx) {
+  promote(st)
   for (const p of st.pods) {
     if (!p.spec?.rich || p.pending || p.static) continue
     if (p.status && p.status !== p.rich?.last && !p.rich) continue   // von anderer Stelle gesetzter Fehler (z. B. Image)
@@ -353,7 +361,7 @@ export function describeRich(st: SimState, p: SPod, extra: { owner: string; snam
   }
   const initOk = rt.phase === 'Running'; const readyAll = !p.status && !p.unready
   const vols = (spec.vols ?? []).length ? `Volumes:\n${(spec.vols ?? []).map(v => `  ${v}:\n    Type:       ${rt.vols[v] !== undefined && ![...inits, ...apps].some(c => c.cfg.some(m => m.vol === v)) ? 'EmptyDir (a temporary directory that shares a pod\'s lifetime)' : 'ConfigMap/Secret'}`).join('\n')}\n` : ''
-  const evs = st.events.filter(e => e.obj === `pod/${p.name}`)
+  const evs = st.events.filter(e => e.obj === `pod/${p.name}` && e.t >= p.created)
   const evTxt = evs.length ? `Events:\n  Type     Reason     Age   From     Message\n  ----     ------     ----  ----     -------\n${[...(evs.some(e => e.reason === 'Scheduled') ? [] : [{ t: p.created, type: 'Normal', reason: 'Scheduled', from: 'default-scheduler', msg: `Successfully assigned ${p.ns}/${p.name} to ${p.node}` }]), ...evs].map(e => `  ${e.type.padEnd(8)} ${e.reason.padEnd(10)} ${ageS(st, e.t).padEnd(5)} ${e.from.padEnd(8)} ${e.msg}`).join('\n')}` : 'Events:            <none>'
   return `Name:             ${p.name}\nNamespace:        ${p.ns}\nNode:             ${p.node}/${st.nodes.find(n => n.name === p.node)?.ip ?? ''}\nLabels:           ${Object.entries(p.labels).map(([k, v]) => `${k}=${v}`).join(', ') || '<none>'}\nStatus:           ${p.status ?? 'Running'}\nIP:               ${p.ip}\nControlled By:    ${extra.owner}\n${inits.length ? `Init Containers:\n${inits.map(c => block(c, true)).join('')}` : ''}Containers:\n${apps.map(c => block(c, false)).join('')}Conditions:\n  Type                        Status\n  Initialized                 ${initOk ? 'True' : 'False'}\n  Ready                       ${readyAll && initOk ? 'True' : 'False'}\n  ContainersReady             ${readyAll && initOk ? 'True' : 'False'}\n  PodScheduled                True\n${vols}Node-Selectors:  ${extra.nsel}\nTolerations:      ${extra.tols}\n${evTxt}`
 }

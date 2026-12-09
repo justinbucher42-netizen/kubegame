@@ -26,6 +26,7 @@ export type TheoryBlock =
   | { t: 'steps'; title?: string; steps: { title: string; md: string }[] }
 
 export type DiagramId =
+  | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'
 
@@ -123,6 +124,7 @@ export type LabGoal =
   | { t: 'podFile'; pod: string; path: string; value?: string; container?: string; ns?: string } // Datei im Container (z. B. aus ConfigMap-Volume)
   | { t: 'podReady'; pod: string; ready: string; ns?: string }                // READY-Spalte (z. B. „2/2“)
   | { t: 'podRestarts'; pod: string; min?: number; max?: number; ns?: string } // Neustarts (Summe der App-Container)
+  | { t: 'probe'; pod: string; kind: 'liveness' | 'readiness' | 'startup'; container?: string; path?: string; has?: boolean; ns?: string } // Probe in der Pod-Spezifikation vorhanden (has: false = darf nicht vorhanden sein)
   | { t: 'podCs'; pod: string; containers: number; inits?: number; ns?: string } // Anzahl Container / initContainers in der Spezifikation
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 /** Beschreibung eines Images für den Container-Laufzeit-Simulator (ENTRYPOINT/CMD und Verhalten der App) */
@@ -132,7 +134,8 @@ export interface ImageDef { entrypoint?: string[]; cmd?: string[]
   /** dauerhaft laufender Server (statt kurzlebigem Programm) */ server?: boolean
   /** HTTP-Dienst im Container: Port, Antworten je Pfad, Sekunden bis er lauscht, Ausfall der Pfade `breakPaths` (Standard `/healthz`) nach N Sekunden (Deadlock) */
   http?: { port: number; routes?: Record<string, { status: number; body?: string }>; startDelay?: number; breakAfter?: number; breakPaths?: string[] }
-  /** weitere lauschende TCP-Ports */ tcp?: number[] }
+  /** weitere lauschende TCP-Ports */ tcp?: number[]
+  /** zusätzliche Programme im Image (z. B. `git`); sonst meldet die Shell „not found“ */ tools?: string[] }
 export interface LabSeed {
   /** ConfigMaps (`data` als Klartext) und Secrets (`data` als Klartext, der Simulator kodiert sie nach base64) */
   configMaps?: { name: string; ns?: string; data: Record<string, string> }[]

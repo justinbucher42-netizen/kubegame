@@ -181,6 +181,23 @@ describe('Probes und Restart-Policy', () => {
   })
 })
 
+describe('git im Init-Container, Probe-Ziele', () => {
+  const mkp = (img: string) => `  volumes:\n  - name: work\n    emptyDir: {}\n  containers:\n  - name: app\n    image: busybox\n    command: ["sh", "-c", "cat /work/README.md; sleep 3600"]\n    volumeMounts:\n    - name: work\n      mountPath: /work\n  initContainers:\n  - name: clone\n    image: ${img}\n    command: ["sh", "-c", "git clone https://example.org/app.git /work"]\n    volumeMounts:\n    - name: work\n      mountPath: /work`
+  it('busybox hat kein git (Init:Error), das git-Image klont in das gemeinsame Volume', () => {
+    const st = sim(mkp('busybox:1.28')); out(st, 'kubectl apply -f p.yml')
+    expect(row(st, 'p')[2]).toBe('Init:Error'); expect(out(st, 'kubectl logs p -c clone')).toContain('git: not found')
+    const ok = sim(mkp('alpine/git')); out(ok, 'kubectl apply -f p.yml'); wait(ok, 5)
+    expect(row(ok, 'p')[2]).toBe('Running'); expect(out(ok, 'kubectl logs p -c app')).toContain('repository https://example.org/app.git')
+    expect(out(ok, 'kubectl logs p -c clone')).toContain("Cloning into '/work'")
+  })
+  it('Ziel probe prüft die Spezifikation', () => {
+    const st = sim('  containers:\n  - name: a\n    image: nginx\n    readinessProbe:\n      httpGet:\n        path: /\n        port: 80'); out(st, 'kubectl apply -f p.yml')
+    expect(checkGoal(st, { t: 'probe', pod: 'p', kind: 'readiness', path: '/' })).toBe(true)
+    expect(checkGoal(st, { t: 'probe', pod: 'p', kind: 'liveness' })).toBe(false)
+    expect(checkGoal(st, { t: 'probe', pod: 'p', kind: 'liveness', has: false })).toBe(true)
+  })
+})
+
 describe('Zeit', () => {
   it('sleep N lässt die Simulationszeit vergehen', () => {
     const st = newSim(); const t0 = st.t; expect(out(st, 'sleep 30')).toContain('30 s'); expect(st.t - t0).toBeGreaterThanOrEqual(30)

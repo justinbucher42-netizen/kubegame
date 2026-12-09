@@ -5,7 +5,7 @@
  */
 import type { LabGoal, LabSeed, ImageDef } from './types'
 import { b64enc, b64dec, b64err, nameErr, keyErr, dumpObj, resolveEnv, mountFiles, runContainer, execIn, shell1, DEFAULT_IMAGES, type SCm, type SSecret, type CfgLookup } from './config'
-import { applyPods, ensureRt, richLogs, richExec, richFile, richOut, describeRich, validateContainers, containerNames, type RichRt } from './pods'
+import { applyPods, promote, ensureRt, richLogs, richExec, richFile, richOut, describeRich, validateContainers, containerNames, type RichRt } from './pods'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
@@ -374,6 +374,7 @@ export function reconcile(st: SimState) {
   reconcileDs(st); reconcileStatic(st)
   retryPending(st)
   applyHealth(st)
+  promote(st)
   applyConfig(st)
   applyPods(st, { L: cfgLookup(st) })
 }
@@ -1534,6 +1535,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'podEnv': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.env); return !!p && g.key in p.env! && (g.value === undefined || p.env![g.key] === g.value) }
     case 'podReady': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && (p.rdy ?? (isUp(p) ? '1/1' : '0/1')) === g.ready }
     case 'podRestarts': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && (g.min === undefined || p.restarts >= g.min) && (g.max === undefined || p.restarts <= g.max) }
+    case 'probe': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.spec); if (!p) return false; const all = [...(p.spec!.cs ?? []), ...(p.spec!.ics ?? [])].filter(c => !g.container || c.name === g.container); const key = g.kind === 'liveness' ? 'live' : g.kind === 'readiness' ? 'ready' : 'startup'; const has = all.some(c => { const pr = c[key]; return !!pr && (!g.path || pr.path === g.path) }); return has === (g.has ?? true) }
     case 'podCs': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); const n = p ? containerNames(p) : null; return !!p && !!n && (p.spec?.cs ? n.apps.length : p.spec?.cnames?.length ?? 1) === g.containers && (g.inits === undefined || n.inits.length === g.inits) }
     case 'podOut': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); if (p?.spec?.rich && p.rich) return new RegExp(g.re).test(richOut(st, p, g.container, { L: cfgLookup(st) })); return !!p && p.rtOut !== undefined && new RegExp(g.re).test(p.rtOut) }
     case 'podFile': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.spec); if (p?.spec?.rich && p.rich) { const v = richFile(st, p, g.container, g.path, { L: cfgLookup(st) }); return v !== undefined && (g.value === undefined || v.trim() === g.value) } if (!p || !p.env) return false; const v = mountFiles(p.ns, p.spec!.mounts, cfgLookup(st))[g.path]; return v !== undefined && (g.value === undefined || v === g.value) }

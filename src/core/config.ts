@@ -93,6 +93,7 @@ export const DEFAULT_IMAGES: Record<string, ImageDef> = {
   ubuntu: { cmd: ['bash'] },
   busybox: { cmd: ['sh'] },
   alpine: { cmd: ['/bin/sh'] },
+  git: { entrypoint: ['git'], cmd: ['--version'], tools: ['git'] },
   'simple-webapp-color': { entrypoint: ['python', 'app.py'], server: true, reads: ['APP_COLOR', 'APP_MODE'] },
 }
 /** Die ausgeführte Befehlszeile (Kubernetes-Regeln): command ersetzt ENTRYPOINT und verwirft dabei auch CMD; args ersetzt nur CMD. */
@@ -115,7 +116,7 @@ export interface Host {
   net?: (host: string, port: number, path: string) => { ok: boolean; status?: number; body?: string; err?: string }
   ps?: () => string[]
 }
-interface Cx { h?: Host; t: number; fx: Fx[]; self?: string }
+interface Cx { h?: Host; t: number; fx: Fx[]; self?: string; tools?: string[] }
 const SERVER_BINS = ['nginx', 'python', 'python3', 'node', 'java', 'httpd', 'mysqld', 'redis-server', 'flask']
 const BASE = (s: string) => s.split('/').pop() ?? s
 function words(s: string, env: Record<string, string>): string[] {
@@ -227,6 +228,10 @@ function exec1(w: string[], env: Record<string, string>, files: Record<string, s
       return done(0)      // ohne Terminal beendet sich die Shell sofort
     }
   }
+  if (base === 'git' && cx?.tools?.includes('git')) {
+    if (w[1] === 'clone' && w[2]) { const dir = w[3] ?? (w[2].split('/').pop() ?? 'repo').replace(/\.git$/, ''); out.push(`Cloning into '${dir}'...`); put(files, cx, `${dir.replace(/\/$/, '')}/README.md`, `repository ${w[2]}\n`); return done() }
+    out.push('git version 2.43.0'); return done()
+  }
   if (SERVER_BINS.includes(base)) return done(0, true)
   if (shell) { out.push(`sh: 1: ${w[0]}: not found`); return done(127) }
   return { out, exit: 128, forever: false, argv, startErr: `exec: "${w[0]}": executable file not found in $PATH` }
@@ -307,7 +312,7 @@ export function runContainer(def: ImageDef | undefined, command: string[] | unde
     const lines = [`[${name}] listening on :${def.http?.port ?? 8080}`, ...(def.reads ?? []).map(k => `[${name}] ${k}=${k in env ? env[k] : '(not set)'}`)]
     return { out: lines, exit: 0, forever: !!def.server, argv }
   }
-  const cx: Cx = { h, t: 0, fx: [] }
+  const cx: Cx = { h, t: 0, fx: [], tools: def?.tools }
   const r = exec1(argv, env, files, false, cx)
   return { ...r, argv, dur: r.dur ?? cx.t, fx: r.fx ?? cx.fx }
 }
