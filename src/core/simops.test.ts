@@ -233,3 +233,11 @@ describe('Backup per API-Server', () => {
     expect(st.files['b2.yaml']).toBeUndefined()   // „all,cm“ ist kein gültiger Ressourcenname → eigener Fehlerpfad, keine halbe Datei
   })
 })
+
+describe('Version-Skew', () => {
+  it('Bereiche gemäß Richtlinie', async () => {
+    const { skewOk, skewRange } = await import('./ops')
+    expect(skewRange('kubelet', 30)).toEqual([27, 30]); expect(skewRange('kubectl', 30)).toEqual([29, 31]); expect(skewRange('kube-scheduler', 30)).toEqual([29, 30])
+    expect(skewOk('kubelet', 30, 31)).toBe(false); expect(skewOk('kube-proxy', 30, 26)).toBe(false); expect(skewOk('kubectl', 30, 32)).toBe(false); expect(skewOk('kube-controller-manager', 30, 29)).toBe(true)
+  })
+})

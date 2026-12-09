@@ -486,3 +486,16 @@ export function opsGoal(st: SimState, g: LabGoal): boolean | undefined {
   }
 }
 export { taintStr }
+
+// ---------- Version-Skew-Richtlinie (Kubernetes ≥ 1.28; kubelet früher n-2) ----------
+export const SKEW: Record<string, { older: number; newer: number }> = {
+  'kube-apiserver (weitere HA-Instanz)': { older: 1, newer: 0 },
+  'kube-controller-manager': { older: 1, newer: 0 },
+  'kube-scheduler': { older: 1, newer: 0 },
+  kubelet: { older: 3, newer: 0 },
+  'kube-proxy': { older: 3, newer: 0 },
+  kubectl: { older: 1, newer: 1 },
+}
+/** Erlaubter Minor-Bereich einer Komponente für einen kube-apiserver in Minor `api`. */
+export const skewRange = (component: string, api: number): [number, number] => [api - SKEW[component].older, api + SKEW[component].newer]
+export const skewOk = (component: string, api: number, minor: number) => { const [a, b] = skewRange(component, api); return minor >= a && minor <= b }
