@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
-  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods'
 
 export interface TheoryPage {
   title: string
@@ -109,6 +109,12 @@ export type LabGoal =
   | { t: 'ctx'; ns: string }                                   // aktueller Standard-Namespace des Kontexts
   | { t: 'podsIn'; ns: string; n: number }                     // Anzahl laufender Pods im Namespace
   | { t: 'quota'; ns: string; pods: number }                   // ResourceQuota mit Pod-Limit
+  | { t: 'dsOn'; ds: string; nodes: string[]; ns?: string }      // DaemonSet-Pods laufen genau auf diesen Nodes
+  | { t: 'schedBy'; pod: string; by: string; ns?: string }       // Pod wurde von diesem Scheduler platziert
+  | { t: 'manifest'; node: string; file: string; has: boolean }  // Static-Pod-Manifest im Manifest-Verzeichnis des Nodes
+  | { t: 'podStatus'; pod: string; status: string; ns?: string } // Status-Spalte von `kubectl get pods`
+  | { t: 'podRes'; pod: string; cpu?: number; mem?: number; ns?: string } // Request des Pods (Millicores / Bytes)
+  | { t: 'exists'; kind: 'priorityclass' | 'limitrange' | 'resourcequota' | 'daemonset'; name: string; ns?: string }
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 export interface LabSeed {
   namespaces?: string[]
@@ -117,9 +123,13 @@ export interface LabSeed {
   services?: { name: string; ns?: string; type?: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort?: number; nodePort?: number; selector: Record<string, string> }[]
   quotas?: { name: string; ns: string; pods: number }[]
   ctxNs?: string
-  files?: Record<string, { text: string; kind: 'Deployment' | 'Pod' | 'Binding'; name?: string; image?: string; replicas?: number }>
+  files?: Record<string, { text: string; kind: 'Deployment' | 'Pod' | 'Binding' | 'Object'; name?: string; image?: string; replicas?: number }>
   /** eigene Nodes (ersetzt die Standardnodes); taints im Format `key=value:Effect` */
-  nodes?: { name: string; role?: 'control-plane' | 'worker'; labels?: Record<string, string>; taints?: string[] }[]
+  nodes?: { name: string; role?: 'control-plane' | 'worker'; labels?: Record<string, string>; taints?: string[]
+    /** Kapazität: CPU-Kerne (Standard 4) und Speicher (Standard `8Gi`) */
+    cpu?: number; memory?: string
+    /** Static-Pod-Verzeichnis des kubelet (Standard `/etc/kubernetes/manifests`) und vorhandene Manifeste (Dateiname → YAML) */
+    staticPodPath?: string; manifests?: Record<string, string> }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
   noScheduler?: boolean
 }

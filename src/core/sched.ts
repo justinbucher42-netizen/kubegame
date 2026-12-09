@@ -70,15 +70,45 @@ export const str = (y: Y | undefined): string | undefined => (y === undefined ||
 export interface Taint { key: string; value?: string; effect: 'NoSchedule' | 'PreferNoSchedule' | 'NoExecute' }
 export interface Toleration { key?: string; operator?: 'Equal' | 'Exists'; value?: string; effect?: string }
 export interface Expr { key: string; op: 'In' | 'NotIn' | 'Exists' | 'DoesNotExist' | 'Gt' | 'Lt'; values: string[] }
+/** CPU in Millicores, Speicher in Bytes */
+export interface Res { cpu: number; mem: number }
 export interface PodSpec {
   nodeName?: string
+  /** Summe der Requests aller Container (fehlen Requests, aber Limits sind gesetzt, gelten die Limits als Requests – wie im API-Server) */
+  req?: Res
+  lim?: { cpu?: number; mem?: number }
+  /** Container mit gesetzten Requests/Limits (für QoS) */
+  containers?: number
+  priorityClassName?: string
+  schedulerName?: string
+  /** Befehl des ersten Containers (für selbst betriebene Scheduler) */
+  command?: string[]
   nodeSelector?: Record<string, string>
   tolerations?: Toleration[]
   /** requiredDuringScheduling…: Terme sind ODER-verknüpft, Ausdrücke innerhalb eines Terms UND-verknüpft */
   required?: Expr[][]
   preferred?: { weight: number; exprs: Expr[] }[]
 }
-export interface NodeInfo { name: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; podCount: number }
+export interface NodeInfo { name: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; podCount: number; alloc?: Res; used?: Res }
+
+/** CPU: `500m`, `0.5`, `2` → Millicores */
+export function parseCpu(v: string | undefined): number | undefined {
+  if (v === undefined) return undefined
+  const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(v.trim()); if (!m) return undefined
+  return Math.round(Number(m[1]) * (m[2] ? 1 : 1000))
+}
+const MEM_UNITS: Record<string, number> = { '': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 }
+/** Speicher: `128Mi`, `1G`, `4Gi`, `1000000` → Bytes */
+export function parseMem(v: string | undefined): number | undefined {
+  if (v === undefined) return undefined
+  const m = /^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|k|K|M|G|T)?$/.exec(v.trim()); if (!m) return undefined
+  return Math.round(Number(m[1]) * MEM_UNITS[m[2] ?? ''])
+}
+export const fmtCpu = (m: number) => (m % 1000 === 0 ? String(m / 1000) : `${m}m`)
+export function fmtMem(b: number) {
+  for (const [u, f] of [['Gi', 1024 ** 3], ['Mi', 1024 ** 2], ['Ki', 1024]] as const) if (b >= f && b % f === 0) return `${b / f}${u}`
+  return String(b)
+}
 
 const EFFECTS = ['NoSchedule', 'PreferNoSchedule', 'NoExecute']
 export function parseTaint(s: string): Taint | null {
@@ -96,6 +126,22 @@ function exprOf(y: Y): Expr {
 export function specFromYaml(spec: YMap): PodSpec {
   const out: PodSpec = {}
   const nn = str(spec.nodeName); if (nn) out.nodeName = nn
+  const sn = str(spec.schedulerName); if (sn) out.schedulerName = sn
+  const pc = str(spec.priorityClassName); if (pc) out.priorityClassName = pc
+  const cs = asList(spec.containers).map(c => asMap(c))
+  if (cs[0]) { const cmd = asList(cs[0].command).map(x => String(x)); if (cmd.length) out.command = cmd }
+  let rc = 0, rm = 0, lc: number | undefined, lm: number | undefined, withRes = 0
+  for (const c of cs) {
+    const r = asMap(asMap(c.resources).requests), l = asMap(asMap(c.resources).limits)
+    const rq = { cpu: parseCpu(str(r.cpu)), mem: parseMem(str(r.memory)) }, lq = { cpu: parseCpu(str(l.cpu)), mem: parseMem(str(l.memory)) }
+    if (rq.cpu !== undefined || rq.mem !== undefined || lq.cpu !== undefined || lq.mem !== undefined) withRes++
+    rc += rq.cpu ?? lq.cpu ?? 0; rm += rq.mem ?? lq.mem ?? 0
+    if (lq.cpu !== undefined) lc = (lc ?? 0) + lq.cpu
+    if (lq.mem !== undefined) lm = (lm ?? 0) + lq.mem
+  }
+  if (rc || rm) out.req = { cpu: rc, mem: rm }
+  if (lc !== undefined || lm !== undefined) out.lim = { cpu: lc, mem: lm }
+  if (withRes) out.containers = withRes
   const ns = asMap(spec.nodeSelector); if (Object.keys(ns).length) out.nodeSelector = Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, String(v)]))
   const tol = asList(spec.tolerations).map(t => { const m = asMap(t); return { key: str(m.key), operator: (str(m.operator) as Toleration['operator']) ?? 'Equal', value: str(m.value), effect: str(m.effect) } as Toleration })
   if (tol.length) out.tolerations = tol
@@ -128,7 +174,7 @@ export function tolerates(tols: Toleration[] | undefined, t: Taint): boolean {
   })
 }
 
-export type Reason = 'unschedulable' | 'nodeName' | 'taint' | 'affinity'
+export type Reason = 'unschedulable' | 'nodeName' | 'taint' | 'affinity' | 'resources'
 export interface NodeVerdict { node: string; ok: boolean; reason?: Reason; detail?: string; score: number; scoreNotes: string[] }
 
 /** Filter- und Score-Phase des Schedulers für einen Pod über alle Nodes. */
@@ -143,6 +189,11 @@ export function evaluate(spec: PodSpec | undefined, nodes: NodeInfo[]): NodeVerd
     const selOk = Object.entries(s.nodeSelector ?? {}).every(([k, val]) => n.labels[k] === val)
     const reqOk = !s.required || s.required.some(term => term.every(e => exprMatches(e, n.labels)))
     if (!selOk || !reqOk) return { ...v, ok: false, reason: 'affinity', detail: "node(s) didn't match Pod's node affinity/selector" }
+    if (s.req && n.alloc) {
+      const u = n.used ?? { cpu: 0, mem: 0 }
+      if (s.req.cpu > n.alloc.cpu - u.cpu) return { ...v, ok: false, reason: 'resources', detail: 'Insufficient cpu' }
+      if (s.req.mem > n.alloc.mem - u.mem) return { ...v, ok: false, reason: 'resources', detail: 'Insufficient memory' }
+    }
     v.score = 100 - n.podCount * 10; v.scoreNotes.push(`weniger belegt: ${100 - n.podCount * 10}`)
     for (const p of s.preferred ?? []) if (p.exprs.every(e => exprMatches(e, n.labels))) { v.score += p.weight; v.scoreNotes.push(`bevorzugte Affinity +${p.weight}`) }
     for (const t of n.taints) if (t.effect === 'PreferNoSchedule' && !tolerates(s.tolerations, t)) { v.score -= 50; v.scoreNotes.push('PreferNoSchedule −50') }
@@ -159,5 +210,5 @@ export function pick(spec: PodSpec | undefined, nodes: NodeInfo[]): { node: stri
 export function failMessage(verdicts: NodeVerdict[]): string {
   const counts = new Map<string, number>()
   for (const v of verdicts) if (!v.ok && v.detail) counts.set(v.detail, (counts.get(v.detail) ?? 0) + 1)
-  return `0/${verdicts.length} nodes are available: ${[...counts].map(([d, n]) => `${n} ${d}`).join(', ')}.`
+  return `0/${verdicts.length} nodes are available: ${[...counts].map(([d, n]) => (d.startsWith('Insufficient') ? `${n} ${d}` : `${n} ${d}`)).join(', ')}.`
 }

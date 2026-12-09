@@ -4,20 +4,27 @@
  * Namespaces, ResourceQuota), keinen echten Cluster. Unterstützt nur die Befehle, die im Spiel gelehrt werden.
  */
 import type { LabGoal, LabSeed } from './types'
-import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, failMessage, tolerates, type PodSpec, type Taint } from './sched'
+import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
-export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec }
-export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean }
+export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[] }
+export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; cpu: number; mem: number; staticPath: string; manifests: Record<string, string> }
 export interface SRs { spec?: PodSpec; name: string; ns: string; deploy: string | null; image: string; replicas: number; selector: Record<string, string>; labels: Record<string, string>; created: number }
 export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number; spec?: PodSpec; /** Last-applied-configuration (nur gesetzt durch apply bzw. create --save-config) */ applied?: { image: string; replicas?: number } }
 export interface SSvc { name: string; ns: string; type: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort: number; nodePort?: number; selector: Record<string, string>; clusterIP: string; created: number }
-export interface SQuota { name: string; ns: string; pods: number }
+export interface SQuota { name: string; ns: string; pods: number; hard?: { rcpu?: number; rmem?: number; lcpu?: number; lmem?: number } }
+export interface SLimitRange { name: string; ns: string; def?: Partial<Res>; defReq?: Partial<Res>; max?: Partial<Res>; min?: Partial<Res> }
+export interface SDs { name: string; ns: string; image: string; labels: Record<string, string>; spec?: PodSpec; created: number }
+export interface SEvent { t: number; type: 'Normal' | 'Warning'; reason: string; obj: string; from: string; msg: string }
+export interface SPrio { name: string; value: number; globalDefault?: boolean }
 export interface SimState {
   t: number; seq: number; curlSeq: number
   ctxNs: string; namespaces: string[]
   nodes: SNode[]
   noScheduler: boolean
   deploys: SDeploy[]; rs: SRs[]; pods: SPod[]; svcs: SSvc[]; quotas: SQuota[]
+  daemonsets: SDs[]; limitRanges: SLimitRange[]; priorityClasses: SPrio[]; events: SEvent[]
+  /** Shell-Kontext: Name des Nodes, auf dem man per `ssh` eingeloggt ist */
+  host?: string
   deletedPods: number; peak: Record<string, number>; history: string[]; curlOk: string[]
   files: NonNullable<LabSeed['files']>
 }
@@ -43,18 +50,18 @@ function deploySpecOf(f: NonNullable<LabSeed['files']>[string]): PodSpec | undef
 const baseName = (img: string) => img.split('/').pop()!.split(':')[0]
 const SYS_NS = ['default', 'kube-node-lease', 'kube-public', 'kube-system']
 
-function mkNode(name: string, role: string, i: number, labels: Record<string, string> = {}, taints: string[] = []): SNode {
+function mkNode(name: string, role: string, i: number, labels: Record<string, string> = {}, taints: string[] = [], extra: { cpu?: number; memory?: string; staticPodPath?: string; manifests?: Record<string, string> } = {}): SNode {
   const cp = role === 'control-plane'
   const base: Record<string, string> = { 'kubernetes.io/hostname': name, 'kubernetes.io/os': 'linux', 'kubernetes.io/arch': 'amd64', ...(cp ? { 'node-role.kubernetes.io/control-plane': '' } : {}) }
   const ts = [...(cp ? ['node-role.kubernetes.io/control-plane:NoSchedule'] : []), ...taints].map(parseTaint).filter((t): t is Taint => !!t)
-  return { name, role: cp ? 'control-plane' : '<none>', ip: `192.168.49.${2 + i}`, labels: { ...base, ...labels }, taints: ts }
+  return { name, role: cp ? 'control-plane' : '<none>', ip: `192.168.49.${2 + i}`, labels: { ...base, ...labels }, taints: ts, cpu: Math.round((extra.cpu ?? 4) * 1000), mem: parseMem(extra.memory ?? '8Gi') ?? 8 * 1024 ** 3, staticPath: extra.staticPodPath ?? '/etc/kubernetes/manifests', manifests: { ...(extra.manifests ?? {}) } }
 }
 export function newSim(seed: LabSeed = {}): SimState {
   const st: SimState = {
     t: 0, seq: 0, curlSeq: 0, ctxNs: seed.ctxNs ?? 'default', namespaces: [...SYS_NS, ...(seed.namespaces ?? [])],
-    nodes: seed.nodes ? seed.nodes.map((n, i) => mkNode(n.name, n.role ?? 'worker', i, n.labels, n.taints)) : [mkNode('minikube', 'control-plane', 0), mkNode('minikube-m02', 'worker', 1)],
+    nodes: seed.nodes ? seed.nodes.map((n, i) => mkNode(n.name, n.role ?? 'worker', i, n.labels, n.taints, n)) : [mkNode('minikube', 'control-plane', 0), mkNode('minikube-m02', 'worker', 1)],
     noScheduler: !!seed.noScheduler,
-    deploys: [], rs: [], pods: [], svcs: [], quotas: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: seed.files ?? {},
+    deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: seed.files ?? {},
   }
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
   for (const d of seed.deployments ?? []) { const ns = d.ns ?? 'default'; if (!st.namespaces.includes(ns)) st.namespaces.push(ns); st.deploys.push({ name: d.name, ns, image: d.image, container: baseName(d.image), replicas: d.replicas, labels: { ...(d.labels ?? { app: d.name }) }, created: 0 }) }
@@ -66,19 +73,152 @@ export function newSim(seed: LabSeed = {}): SimState {
 const ip = (st: SimState) => `10.244.${1 + (st.seq % 2)}.${2 + st.seq++ % 200}`
 const clusterIp = (st: SimState) => `10.96.${10 + st.svcs.length}.${20 + st.svcs.length * 13 % 200}`
 const isUp = (p: SPod) => !p.pending
+const emit = (st: SimState, type: SEvent['type'], reason: string, obj: string, from: string, msg: string, once = false) => {
+  if (once && st.events.some(e => e.obj === obj && e.reason === reason && e.msg === msg)) return
+  st.events.push({ t: st.t, type, reason, obj, from, msg })
+}
+const DEFAULT_SCHED = 'default-scheduler'
+/** Namen aller aktiven Scheduler: der Standard plus laufende Scheduler-Pods (kube-system), deren Konfiguration gültig ist. */
+export const activeSchedulers = (st: SimState) => [DEFAULT_SCHED, ...st.pods.filter(p => p.schedNames && !p.status && !p.pending).flatMap(p => p.schedNames!)]
+const usedOn = (st: SimState, node: string): Res => st.pods.filter(p => p.node === node && !p.pending).reduce((a, p) => ({ cpu: a.cpu + (p.spec?.req?.cpu ?? 0), mem: a.mem + (p.spec?.req?.mem ?? 0) }), { cpu: 0, mem: 0 })
+const nodeInfos = (st: SimState, ignore?: (p: SPod) => boolean): NodeInfo[] => st.nodes.map(n => {
+  const there = st.pods.filter(x => x.node === n.name && !x.pending && !(ignore?.(x)))
+  return { name: n.name, labels: n.labels, taints: n.taints, unschedulable: n.unschedulable, podCount: there.length, alloc: { cpu: n.cpu, mem: n.mem }, used: there.reduce((a, p) => ({ cpu: a.cpu + (p.spec?.req?.cpu ?? 0), mem: a.mem + (p.spec?.req?.mem ?? 0) }), { cpu: 0, mem: 0 }) }
+})
+/** Preemption: Verdrängt Pods mit niedrigerer Priorität, wenn der Pod sonst nur an Ressourcen scheitert (vereinfacht: sofort). */
+function preempt(st: SimState, p: SPod): boolean {
+  const prio = p.prio ?? 0
+  for (const n of st.nodes) {
+    const victims = st.pods.filter(x => x.node === n.name && !x.pending && !x.static && !x.ds && (x.prio ?? 0) < prio).sort((a, b) => (a.prio ?? 0) - (b.prio ?? 0))
+    if (!victims.length) continue
+    const without = evaluate(p.spec, nodeInfos(st, x => victims.includes(x)).filter(i => i.name === n.name))[0]
+    if (!without.ok) continue
+    const chosen: SPod[] = []
+    while (!evaluate(p.spec, nodeInfos(st, x => chosen.includes(x)).filter(i => i.name === n.name))[0].ok) { const v = victims[chosen.length]; if (!v) break; chosen.push(v) }
+    if (!evaluate(p.spec, nodeInfos(st, x => chosen.includes(x)).filter(i => i.name === n.name))[0].ok) continue
+    for (const v of chosen) { emit(st, 'Normal', 'Preempted', `pod/${v.name}`, DEFAULT_SCHED, `Preempted by pod ${p.ns}/${p.name} on node ${n.name}`); st.pods = st.pods.filter(x => x !== v); st.deletedPods++ }
+    p.node = n.name; p.pending = false; p.reason = undefined; p.by = DEFAULT_SCHED
+    emit(st, 'Normal', 'Scheduled', `pod/${p.name}`, DEFAULT_SCHED, `Successfully assigned ${p.ns}/${p.name} to ${n.name} (nach Preemption von ${chosen.map(c => c.name).join(', ')})`)
+    return true
+  }
+  return false
+}
 /** Scheduler: weist einem Pod einen Node zu oder lässt ihn Pending (Filter + Score aus sched.ts). */
 export function placePod(st: SimState, p: SPod) {
   p.pending = true; p.node = ''
+  if (p.static) return
   if (p.spec?.nodeName) {                      // nodeName: Scheduler wird umgangen, das kubelet des Nodes übernimmt
     if (st.nodes.some(n => n.name === p.spec!.nodeName)) { p.node = p.spec.nodeName; p.pending = false; p.reason = undefined } else p.reason = `node "${p.spec.nodeName}" not found`
     return
   }
-  if (st.noScheduler) { p.reason = 'no-scheduler'; return }
-  const infos = st.nodes.map(n => ({ name: n.name, labels: n.labels, taints: n.taints, unschedulable: n.unschedulable, podCount: st.pods.filter(x => x.node === n.name).length }))
-  const r = pick(p.spec, infos)
-  if (r.node) { p.node = r.node; p.pending = false; p.reason = undefined } else p.reason = failMessage(r.verdicts)
+  const sn = p.spec?.schedulerName ?? DEFAULT_SCHED
+  if (sn !== DEFAULT_SCHED) { if (!activeSchedulers(st).includes(sn)) { p.reason = 'sched:' + sn; return } }
+  else if (st.noScheduler) { p.reason = 'no-scheduler'; return }
+  const r = pick(p.spec, nodeInfos(st))
+  if (r.node) {
+    p.node = r.node; p.pending = false; p.reason = undefined; p.by = sn
+    emit(st, 'Normal', 'Scheduled', `pod/${p.name}`, sn, `Successfully assigned ${p.ns}/${p.name} to ${r.node}`)
+    return
+  }
+  const onlyResources = r.verdicts.every(v => v.ok || v.reason === 'resources' || v.reason === 'taint' || v.reason === 'unschedulable') && r.verdicts.some(v => v.reason === 'resources')
+  if (onlyResources && (p.prio ?? 0) > 0 && preempt(st, p)) return
+  p.reason = failMessage(r.verdicts)
+  emit(st, 'Warning', 'FailedScheduling', `pod/${p.name}`, sn, p.reason, true)
 }
-function retryPending(st: SimState) { for (const p of st.pods) if (p.pending && p.reason !== 'no-scheduler' && !p.spec?.nodeName) placePod(st, p) }
+function retryPending(st: SimState) {
+  const waiting = st.pods.filter(p => p.pending && p.reason !== 'no-scheduler' && !p.spec?.nodeName && !p.static)
+  for (const p of waiting.sort((a, b) => (b.prio ?? 0) - (a.prio ?? 0) || a.created - b.created)) placePod(st, p)   // PrioritySort: hohe Priorität zuerst
+}
+function quotaLines(st: SimState, q: SQuota): [string, string, string][] {
+  const ps = st.pods.filter(p => p.ns === q.ns); const sum = (f: (p: SPod) => number) => ps.reduce((a, p) => a + f(p), 0)
+  const out: [string, string, string][] = []
+  if (q.pods !== Infinity) out.push(['pods', String(ps.length), String(q.pods)])
+  if (q.hard?.rcpu !== undefined) out.push(['requests.cpu', fmtCpu(sum(p => p.spec?.req?.cpu ?? 0)), fmtCpu(q.hard.rcpu)])
+  if (q.hard?.rmem !== undefined) out.push(['requests.memory', fmtMem(sum(p => p.spec?.req?.mem ?? 0)), fmtMem(q.hard.rmem)])
+  if (q.hard?.lcpu !== undefined) out.push(['limits.cpu', fmtCpu(sum(p => p.spec?.lim?.cpu ?? 0)), fmtCpu(q.hard.lcpu)])
+  if (q.hard?.lmem !== undefined) out.push(['limits.memory', fmtMem(sum(p => p.spec?.lim?.mem ?? 0)), fmtMem(q.hard.lmem)])
+  return out
+}
+const qos = (p: SPod) => { const sp = p.spec; if (!sp?.containers) return 'BestEffort'; return sp.lim?.cpu !== undefined && sp.lim?.mem !== undefined && sp.req?.cpu === sp.lim.cpu && sp.req?.mem === sp.lim.mem ? 'Guaranteed' : 'Burstable' }
+const resBlock = (p: SPod) => {
+  const r = p.spec?.req, l = p.spec?.lim; if (!r && !l) return ''
+  const ln = (o?: { cpu?: number; mem?: number }) => [o?.cpu ? `cpu: ${fmtCpu(o.cpu)}` : '', o?.mem ? `memory: ${fmtMem(o.mem)}` : ''].filter(Boolean)
+  return `    Limits:\n${ln(l).map(x => `      ${x}\n`).join('')}    Requests:\n${ln(r).map(x => `      ${x}\n`).join('')}`
+}
+const resTxt = (r: Partial<Res>) => ({ cpu: r.cpu !== undefined ? fmtCpu(r.cpu) : '', mem: r.mem !== undefined ? fmtMem(r.mem) : '' })
+/** Admission: PriorityClass, LimitRange (Defaults + Grenzen), ResourceQuota (Ressourcen). Liefert eine Fehlermeldung oder null; mutiert den Pod (Defaults, Priorität). */
+export function admit(st: SimState, np: SPod): string | null {
+  const pc = np.spec?.priorityClassName
+  if (pc) {
+    const c = st.priorityClasses.find(x => x.name === pc) ?? (pc === 'system-cluster-critical' ? { name: pc, value: 2000000000 } : pc === 'system-node-critical' ? { name: pc, value: 2000001000 } : undefined)
+    if (!c) return `pods "${np.name}" is forbidden: no PriorityClass with name ${pc} was found`
+    np.prio = c.value
+  } else np.prio = st.priorityClasses.find(x => x.globalDefault)?.value ?? 0
+  for (const lr of st.limitRanges.filter(l => l.ns === np.ns)) {
+    const sp: PodSpec = np.spec ?? (np.spec = {})
+    const lim = { ...(sp.lim ?? {}) }; let req = sp.req ? { ...sp.req } : undefined
+    if (lim.cpu === undefined) lim.cpu = lr.def?.cpu ?? lr.max?.cpu
+    if (lim.mem === undefined) lim.mem = lr.def?.mem ?? lr.max?.mem
+    if (!sp.req) { const r = { cpu: lr.defReq?.cpu ?? lim.cpu ?? 0, mem: lr.defReq?.mem ?? lim.mem ?? 0 }; if (r.cpu || r.mem) req = r }
+    else { if (!sp.req.cpu && lr.defReq?.cpu) req = { ...req!, cpu: lr.defReq.cpu }; if (!sp.req.mem && lr.defReq?.mem) req = { ...req!, mem: lr.defReq.mem } }
+    const chk = (k: 'cpu' | 'mem', fmt: (n: number) => string, name: string) => {
+      const mx = lr.max?.[k], mn = lr.min?.[k]
+      if (mx !== undefined && lim[k] !== undefined && lim[k]! > mx) return `maximum ${name} usage per Container is ${fmt(mx)}, but limit is ${fmt(lim[k]!)}`
+      if (mn !== undefined && req && req[k] < mn) return `minimum ${name} usage per Container is ${fmt(mn)}, but request is ${fmt(req[k])}`
+      return null
+    }
+    const err = chk('cpu', fmtCpu, 'cpu') ?? chk('mem', fmtMem, 'memory')
+    if (err) return `pods "${np.name}" is forbidden: ${err}`
+    sp.lim = lim.cpu !== undefined || lim.mem !== undefined ? lim : sp.lim; if (req) sp.req = req
+  }
+  for (const q of st.quotas.filter(q => q.ns === np.ns && q.hard)) {
+    const others = st.pods.filter(x => x.ns === np.ns && x !== np)
+    const sum = (f: (x: SPod) => number) => others.reduce((a, x) => a + f(x), 0)
+    const checks: [number | undefined, string, number, number, (n: number) => string][] = [
+      [q.hard!.rcpu, 'requests.cpu', np.spec?.req?.cpu ?? 0, sum(x => x.spec?.req?.cpu ?? 0), fmtCpu],
+      [q.hard!.rmem, 'requests.memory', np.spec?.req?.mem ?? 0, sum(x => x.spec?.req?.mem ?? 0), fmtMem],
+      [q.hard!.lcpu, 'limits.cpu', np.spec?.lim?.cpu ?? 0, sum(x => x.spec?.lim?.cpu ?? 0), fmtCpu],
+      [q.hard!.lmem, 'limits.memory', np.spec?.lim?.mem ?? 0, sum(x => x.spec?.lim?.mem ?? 0), fmtMem],
+    ]
+    for (const [hard, name, mine, used, fmt] of checks) {
+      if (hard === undefined) continue
+      if (!mine) return `pods "${np.name}" is forbidden: failed quota: ${q.name}: must specify ${name}`
+      if (used + mine > hard) return `pods "${np.name}" is forbidden: exceeded quota: ${q.name}, requested: ${name}=${fmt(mine)}, used: ${name}=${fmt(used)}, limited: ${name}=${fmt(hard)}`
+    }
+  }
+  return null
+}
+const DS_TOL = ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable', 'node.kubernetes.io/disk-pressure', 'node.kubernetes.io/memory-pressure', 'node.kubernetes.io/pid-pressure', 'node.kubernetes.io/unschedulable']
+/** DaemonSet-Controller: genau ein Pod je passendem Node (Taints/Selector/Affinity gelten; Standard-Tolerations für Node-Zustände). */
+function reconcileDs(st: SimState) {
+  for (const d of st.daemonsets) {
+    for (const n of st.nodes) {
+      const spec: PodSpec = { ...(d.spec ?? {}), req: undefined, nodeName: undefined, tolerations: [...(d.spec?.tolerations ?? []), ...DS_TOL.map(key => ({ key, operator: 'Exists' as const }))] }
+      const ok = evaluate(spec, [{ name: n.name, labels: n.labels, taints: n.taints, podCount: 0 }])[0].ok
+      const has = st.pods.find(p => p.ds === d.name && p.ns === d.ns && p.node === n.name)
+      if (ok && !has) { const np: SPod = { name: `${d.name}-${hashStr(d.name + n.name + st.seq, 5, st.seq)}`, ns: d.ns, owner: null, node: n.name, image: d.image, labels: { ...d.labels }, ip: ip(st), created: st.t, restarts: 0, ds: d.name, spec: d.spec ? { ...d.spec } : undefined, prio: 0 }; st.seq++; admit(st, np); st.pods.push(np) }
+      if (!ok && has) st.pods = st.pods.filter(p => p !== has)
+    }
+  }
+  st.pods = st.pods.filter(p => !p.ds || (st.daemonsets.some(d => d.name === p.ds && d.ns === p.ns) && st.nodes.some(n => n.name === p.node)))
+}
+/** kubelet: erzeugt Static Pods (und ihre Mirror-Pods) aus dem Manifest-Verzeichnis jedes Nodes. */
+function reconcileStatic(st: SimState) {
+  const want = new Set<string>()
+  for (const n of st.nodes) for (const [file, text] of Object.entries(n.manifests)) {
+    let doc: Record<string, unknown>; try { doc = asMap(parseYaml(text)) } catch { continue }
+    if (str(doc.kind as never) !== 'Pod') continue
+    const meta = asMap(doc.metadata as never); const spec = asMap(doc.spec as never)
+    const base = str(meta.name as never); const c0 = asMap(asList(spec.containers as never)[0]); const image = str(c0.image as never); if (!base || !image) continue
+    const name = `${base}-${n.name}`; const ns = str(meta.namespace as never) ?? 'default'; const key = `${n.name}/${file}`; want.add(key)
+    const labels = Object.fromEntries(Object.entries(asMap(meta.labels as never)).map(([k, v]) => [k, String(v)]))
+    const ex = st.pods.find(p => p.static && p.src === key)
+    if (ex && ex.srcText === text) continue
+    if (ex) st.pods = st.pods.filter(p => p !== ex)
+    st.pods.push({ name, ns, owner: null, node: n.name, image, labels, ip: ip(st), created: st.t, restarts: 0, static: true, src: key, srcText: text, spec: specFromYaml(spec), prio: 0 })
+  }
+  st.pods = st.pods.filter(p => !p.static || (p.src && want.has(p.src)))
+}
 /** Entfernt Pods, die ein NoExecute-Taint nicht tolerieren (Eviction). */
 function evictNoExecute(st: SimState) {
   st.pods = st.pods.filter(p => { if (!p.node) return true; const n = st.nodes.find(n => n.name === p.node); return !n?.taints.some(t => t.effect === 'NoExecute' && !tolerates(p.spec?.tolerations, t)) })
@@ -95,6 +235,7 @@ export function reconcile(st: SimState) {
     const name = rsName(d)
     let cur = st.rs.find(r => r.name === name && r.ns === d.ns)
     if (!cur) { cur = { spec: d.spec, name, ns: d.ns, deploy: d.name, image: d.image, replicas: d.replicas, selector: { ...d.labels }, labels: { ...d.labels }, created: st.t }; st.rs.push(cur) }
+    if (JSON.stringify(cur.spec ?? {}) !== JSON.stringify(d.spec ?? {})) { st.pods = st.pods.filter(p => !(p.owner === cur!.name && p.ns === cur!.ns)); cur.spec = d.spec }   // geänderte Pod-Vorlage → Pods werden neu erzeugt (vereinfachter Rollout)
     for (const r of st.rs.filter(r => r.deploy === d.name && r.ns === d.ns)) r.replicas = r.name === name ? d.replicas : 0
     st.peak[d.name] = Math.max(st.peak[d.name] ?? 0, d.replicas)
   }
@@ -110,11 +251,14 @@ export function reconcile(st: SimState) {
     const quota = st.quotas.filter(q => q.ns === r.ns).reduce((m, q) => Math.min(m, q.pods), Infinity)
     while (mine.length < r.replicas) {
       if (st.pods.filter(p => p.ns === r.ns).length >= quota) break          // ResourceQuota: „forbidden: exceeded quota“
-      const p: SPod = { name: `${r.name}-${hashStr(String(st.seq), 5, st.seq)}`, ns: r.ns, owner: r.name, node: '', image: r.image, labels: { ...r.labels }, ip: ip(st), created: st.t, restarts: 0, spec: r.spec }
+      const p: SPod = { name: `${r.name}-${hashStr(String(st.seq), 5, st.seq)}`, ns: r.ns, owner: r.name, node: '', image: r.image, labels: { ...r.labels }, ip: ip(st), created: st.t, restarts: 0, spec: r.spec ? { ...r.spec } : undefined }
+      const aerr = admit(st, p)
+      if (aerr) { emit(st, 'Warning', 'FailedCreate', `replicaset/${r.name}`, 'replicaset-controller', `Error creating: ${aerr}`, true); break }
       st.seq++; st.pods.push(p); placePod(st, p); mine.push(p)
     }
   }
   st.pods = st.pods.filter(p => !p.owner || st.rs.some(r => r.name === p.owner && r.ns === p.ns))
+  reconcileDs(st); reconcileStatic(st)
   retryPending(st)
 }
 
@@ -157,7 +301,7 @@ const flagVal = (args: string[], name: string) => {
   if (i < 0) return undefined
   return args[i].includes('=') ? args[i].split('=').slice(1).join('=') : args[i + 1]
 }
-const kindOf = (s: string) => (s ?? '').replace(/\/.*$/, '').replace(/s$/, '')
+const kindOf = (s: string) => { const k = (s ?? '').replace(/\/.*$/, ''); return k.length <= 3 ? k : k.replace(/s$/, '') }
 
 export interface Result { out: string; err?: boolean }
 
@@ -187,6 +331,78 @@ function podFromFile(st: SimState, f: NonNullable<LabSeed['files']>[string], fil
   const pns = str(meta.namespace as never) ?? ns
   return { pod: { name, ns: pns, owner: null, node: '', image, labels, ip: ip(st), created: st.t, restarts: 0, spec: specFromYaml(spec) } }
 }
+/** Scheduler-Pod (kube-scheduler im Container): liest `--config`, prüft Flags und apiVersion; bei Fehlern CrashLoopBackOff. */
+const SCHED_FLAGS = ['config', 'kubeconfig', 'leader-elect', 'authentication-kubeconfig', 'authorization-kubeconfig', 'bind-address', 'secure-port', 'v', 'client-ca-file', 'tls-cert-file', 'tls-private-key-file', 'feature-gates', 'requestheader-client-ca-file', 'authentication-tolerate-lookup-failure']
+function setupSchedulerPod(st: SimState, np: SPod) {
+  const cmd = np.spec?.command; if (!cmd || !/kube-scheduler$/.test(cmd[0] ?? '')) return
+  const fail = (msg: string) => { np.status = 'CrashLoopBackOff'; np.restarts = 4; np.logs = `Error: ${msg}\nUsage:\n  kube-scheduler [flags]` }
+  let cfgPath: string | undefined
+  for (const a of cmd.slice(1)) {
+    const m = /^--([^=\s]+)(.*)$/.exec(a)
+    if (!m) { return fail(`unknown command "${a}" for "kube-scheduler"`) }
+    if (!SCHED_FLAGS.includes(m[1]) || /^\s/.test(m[2])) return fail(`unknown flag: --${m[1]}${/^\s/.test(m[2]) ? m[2] : ''}`)
+    if (m[1] === 'config') cfgPath = m[2].replace(/^=/, '')
+  }
+  if (!cfgPath) { np.schedNames = [DEFAULT_SCHED]; return }
+  const file = st.files[cfgPath.split('/').pop()!]
+  if (!file) return fail(`failed to read config file "${cfgPath}": open ${cfgPath}: no such file or directory`)
+  let y: Record<string, unknown>; try { y = asMap(parseYaml(file.text)) } catch (e) { return fail(`couldn't decode config: ${(e as Error).message}`) }
+  const av = str(y.apiVersion as never)
+  if (str(y.kind as never) !== 'KubeSchedulerConfiguration' || av !== 'kubescheduler.config.k8s.io/v1') return fail(`no kind "${str(y.kind as never)}" is registered for version "${av}" in scheme`)
+  const names = asList(y.profiles as never).map(x => str(asMap(x).schedulerName as never) ?? DEFAULT_SCHED)
+  np.schedNames = names.length ? names : [DEFAULT_SCHED]
+}
+/** Objekte, deren Art sich aus dem YAML ergibt: DaemonSet, PriorityClass, LimitRange, ResourceQuota. */
+function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[string], fname: string, ns: string): Result {
+  let doc: Record<string, unknown>
+  try { doc = asMap(parseYaml(f.text)) } catch (e) { return { out: `error: error parsing ${fname}: ${(e as Error).message}`, err: true } }
+  const kind = str(doc.kind as never) ?? ''; const meta = asMap(doc.metadata as never); const spec = asMap(doc.spec as never)
+  const name = str(meta.name as never); const ons = str(meta.namespace as never) ?? ns
+  const verb = cmd === 'create' ? 'creating' : 'applying'
+  const bad = (field: string) => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
+  if (!name) return { out: `error: error validating "${fname}": metadata.name fehlt`, err: true }
+  if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
+  const exists = (has: boolean, plural: string, grp = '') => has && cmd === 'create' ? { out: `Error from server (AlreadyExists): error when creating "${fname}": ${plural}${grp} "${name}" already exists`, err: true } as Result : null
+  if (kind === 'PriorityClass') {
+    for (const k of Object.keys(doc)) if (!['apiVersion', 'kind', 'metadata', 'value', 'globalDefault', 'description', 'preemptionPolicy'].includes(k)) return bad(k)
+    const value = Number(doc.value); if (doc.value === undefined || isNaN(value)) return { out: `The PriorityClass "${name}" is invalid: value: Required value`, err: true }
+    const ex = st.priorityClasses.find(c => c.name === name); const e = exists(!!ex, 'priorityclasses', '.scheduling.k8s.io'); if (e) return e
+    if (ex && ex.value !== value) return { out: `The PriorityClass "${name}" is invalid: value: Forbidden: may not be changed in an update.`, err: true }
+    const gd = doc.globalDefault === true; if (gd && st.priorityClasses.some(c => c.globalDefault && c.name !== name)) return { out: `The PriorityClass "${name}" is invalid: globalDefault: Forbidden: only one PriorityClass can be marked as globalDefault.`, err: true }
+    if (ex) { ex.globalDefault = gd; return { out: `priorityclass.scheduling.k8s.io/${name} configured` } }
+    st.priorityClasses.push({ name, value, globalDefault: gd }); reconcile(st); return { out: `priorityclass.scheduling.k8s.io/${name} created` }
+  }
+  if (kind === 'LimitRange') {
+    const lim = asMap(asList(spec.limits as never)[0]); const cv = (m: unknown) => { const o = asMap(m as never); return { cpu: parseCpu(str(o.cpu as never)), mem: parseMem(str(o.memory as never)) } }
+    if (str(lim.type as never) !== 'Container') return { out: `Im Labor wird nur \`type: Container\` unterstützt.`, err: true }
+    const lr: SLimitRange = { name, ns: ons, def: cv(lim.default), defReq: cv(lim.defaultRequest), max: cv(lim.max), min: cv(lim.min) }
+    const ex = st.limitRanges.find(l => l.name === name && l.ns === ons); const e = exists(!!ex, 'limitranges'); if (e) return e
+    if (ex) Object.assign(ex, lr); else st.limitRanges.push(lr)
+    return { out: `limitrange/${name} ${ex ? 'configured' : 'created'}` }
+  }
+  if (kind === 'ResourceQuota') {
+    const h = asMap(spec.hard as never); const g = (k: string, f: (v: string) => number | undefined) => (h[k] !== undefined ? f(String(h[k])) : undefined)
+    const q: SQuota = { name, ns: ons, pods: h.pods !== undefined ? Number(h.pods) : Infinity, hard: { rcpu: g('requests.cpu', parseCpu), rmem: g('requests.memory', parseMem), lcpu: g('limits.cpu', parseCpu), lmem: g('limits.memory', parseMem) } }
+    const ex = st.quotas.find(x => x.name === name && x.ns === ons); const e = exists(!!ex, 'resourcequotas'); if (e) return e
+    if (ex) Object.assign(ex, q); else st.quotas.push(q)
+    reconcile(st); return { out: `resourcequota/${name} ${ex ? 'configured' : 'created'}` }
+  }
+  if (kind === 'DaemonSet') {
+    for (const k of Object.keys(doc)) if (!TOP_OK.includes(k)) return bad(k)
+    const tmpl = asMap(spec.template as never); const tspec = asMap(tmpl.spec as never)
+    const strict = strictCheck('DaemonSet', {}, tspec, verb, fname); if (strict) return { out: strict, err: true }
+    const tlabels = Object.fromEntries(Object.entries(asMap(asMap(tmpl.metadata as never).labels as never)).map(([k, v]) => [k, String(v)]))
+    const sel = Object.fromEntries(Object.entries(asMap(asMap(spec.selector as never).matchLabels as never)).map(([k, v]) => [k, String(v)]))
+    if (!Object.keys(sel).length) return { out: `The DaemonSet "${name}" is invalid: spec.selector: Required value`, err: true }
+    if (!matches(tlabels, sel)) return { out: `The DaemonSet "${name}" is invalid: spec.template.metadata.labels: Invalid value: map[string]string${JSON.stringify(tlabels)}: \`selector\` does not match template \`labels\``, err: true }
+    const image = str(asMap(asList(tspec.containers as never)[0]).image as never); if (!image) return { out: `The DaemonSet "${name}" is invalid: spec.template.spec.containers: Required value`, err: true }
+    const ex = st.daemonsets.find(d => d.name === name && d.ns === ons); const e = exists(!!ex, 'daemonsets', '.apps'); if (e) return e
+    const ds: SDs = { name, ns: ons, image, labels: tlabels, spec: specFromYaml(tspec), created: st.t }
+    if (ex) Object.assign(ex, ds); else st.daemonsets.push(ds)
+    reconcile(st); return { out: `daemonset.apps/${name} ${ex ? 'configured' : 'created'}` }
+  }
+  return { out: `error: no matches for kind "${kind}" – im Labor nicht unterstützt`, err: true }
+}
 const specKey = (sp?: PodSpec) => JSON.stringify(sp ?? {})
 
 function podFileOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[string], fname: string, ns: string, rest: string[]): Result {
@@ -214,8 +430,10 @@ function podFileOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[s
     if (specKey(ex.spec) === specKey(np.spec) && ex.image === np.image) return { out: `pod/${np.name} unchanged` }
     return { out: `The Pod "${np.name}" is invalid: spec: Forbidden: pod updates may not change fields other than \`spec.containers[*].image\`, \`spec.initContainers[*].image\`, \`spec.activeDeadlineSeconds\`, \`spec.tolerations\` (only additions to existing tolerations) or \`spec.terminationGracePeriodSeconds\` (allow only non-negative values)\n(Tipp: Pod-Spezifikationen sind weitgehend unveränderlich – lösche den Pod oder nutze \`kubectl replace --force -f\`.)`, err: true }
   }
-  const q = st.quotas.find(q => q.ns === np.ns)
+  const q = st.quotas.find(q => q.ns === np.ns && q.pods !== Infinity)
   if (q && st.pods.filter(p => p.ns === np.ns).length >= q.pods) return { out: `Error from server (Forbidden): pods "${np.name}" is forbidden: exceeded quota: ${q.name}`, err: true }
+  const aerr = admit(st, np); if (aerr) return { out: `Error from server (Forbidden): ${aerr}`, err: true }
+  setupSchedulerPod(st, np)
   st.pods.push(np); placePod(st, np); reconcile(st)
   return { out: `pod/${np.name} created` }
 }
@@ -229,6 +447,53 @@ function bindPod(st: SimState, podName: string, nodeName: string, ns: string): R
   return { out: `binding/${podName} created` }
 }
 
+const CP_STATIC = ['etcd.yaml', 'kube-apiserver.yaml', 'kube-controller-manager.yaml', 'kube-scheduler.yaml']
+/** Befehle auf einem Node (nach `ssh NODE`): Static-Pod-Verzeichnis, kubelet-Konfiguration, crictl. */
+function hostCmd(st: SimState, line: string, args: string[]): Result | null {
+  const n = st.nodes.find(x => x.name === st.host)!
+  const dirOf = (path: string) => path.replace(/\/[^/]*$/, '') || '/'
+  const underStatic = (path: string) => path.replace(/\/$/, '') === n.staticPath || dirOf(path) === n.staticPath
+  const KCFG = '/var/lib/kubelet/config.yaml'
+  if (/^ps aux \| grep kubelet$/.test(line) || /^systemctl (cat|status) kubelet$/.test(line)) return { out: `root  612  1.2  /usr/bin/kubelet --bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf --config=${KCFG} --container-runtime-endpoint=unix:///var/run/containerd/containerd.sock` }
+  if (args[0] === 'hostname') return { out: n.name }
+  if (args[0] === 'cat' && args[1] === KCFG) return { out: `apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nauthentication:\n  anonymous:\n    enabled: false\ncgroupDriver: systemd\nclusterDNS:\n- 10.96.0.10\nclusterDomain: cluster.local\nstaticPodPath: ${n.staticPath}\nsyncFrequency: 1m0s` }
+  if (args[0] === 'ls') {
+    const path = (args.filter(a => !a.startsWith('-'))[1] ?? '.').replace(/\/$/, '')
+    if (path === n.staticPath) return { out: [...(n.role === 'control-plane' && n.staticPath === '/etc/kubernetes/manifests' ? CP_STATIC : []), ...Object.keys(n.manifests)].join('  ') }
+    if (path === '/etc/kubernetes') return { out: 'admin.conf  kubelet.conf  manifests  pki' }
+    if (path === '/var/lib/kubelet') return { out: 'config.yaml  pki  pods' }
+    return { out: Object.keys(st.files).join('  ') }
+  }
+  if (args[0] === 'cat' && args[1]) {
+    if (underStatic(args[1])) { const t = n.manifests[args[1].split('/').pop()!]; return t !== undefined ? { out: t } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
+    const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true }
+  }
+  if (args[0] === 'cp' && args[1] && args[2]) {
+    const f = st.files[args[1]]; if (!f) return { out: `cp: cannot stat '${args[1]}': No such file or directory`, err: true }
+    if (underStatic(args[2])) { const fn = args[2].endsWith('/') || args[2].replace(/\/$/, '') === n.staticPath ? args[1] : args[2].split('/').pop()!; n.manifests[fn] = f.text; reconcile(st); return { out: '' } }
+    return { out: '' }
+  }
+  if (args[0] === 'rm' && args[1]) {
+    const target = args.filter(a => !a.startsWith('-'))[1]
+    if (underStatic(target)) { const fn = target.split('/').pop()!; if (!(fn in n.manifests)) return { out: `rm: cannot remove '${target}': No such file or directory`, err: true }; delete n.manifests[fn]; reconcile(st); return { out: '' } }
+    return { out: `rm: cannot remove '${target}': No such file or directory`, err: true }
+  }
+  if (args[0] === 'sed' && args[1] === '-i') {
+    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const fn = (args[3] ?? '').split('/').pop()!
+    if (underStatic(args[3] ?? '') && m) { if (!(fn in n.manifests)) return { out: `sed: can't read ${args[3]}: No such file or directory`, err: true }; if (!n.manifests[fn].includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fn} nicht vor (Datei unverändert)`, err: true }; n.manifests[fn] = n.manifests[fn].split(m[1]).join(m[2]); reconcile(st); return { out: '' } }
+    return null
+  }
+  if (args[0] === 'crictl' && args[1] === 'ps') {
+    const mine = st.pods.filter(p => p.node === n.name && !p.pending)
+    const sys = n.role === 'control-plane' ? ['etcd', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler'] : []
+    const row = (img: string, name: string, pod: string, i: number) => [`${'a1b2c3d4e5f6'.slice(0, 11 - String(i).length)}${i}`, img, '2 days ago', 'Running', name, '0', `p${String(i).padStart(11, '0')}`, pod]
+    return { out: table([['CONTAINER', 'IMAGE', 'CREATED', 'STATE', 'NAME', 'ATTEMPT', 'POD ID', 'POD'], ...sys.map((x, i) => row(`registry.k8s.io/${x}:v1.30.0`, x, `${x}-${n.name}`, i + 1)), ...mine.map((p, i) => row(p.image, baseName(p.image), p.name, i + 10))]) }
+  }
+  if (args[0] === 'kubectl' && n.role !== 'control-plane') return { out: `The connection to the server localhost:8080 was refused – auf Worker-Nodes gibt es keine kubeconfig. Mit \`exit\` zurück auf deinen Arbeitsplatz (kubectl).`, err: true }
+  if (args[0] === 'kubectl') return null
+  if (['docker', 'nerdctl'].includes(args[0])) return { out: `${args[0]}: Auf diesem Node läuft containerd – nutze \`crictl ps\`.`, err: true }
+  return { out: `${args[0]}: Auf dem Node sind im Labor nur ls, cat, cp, rm, sed -i, crictl ps und hostname verfügbar (\`exit\` kehrt zurück).`, err: true }
+}
 export function run(st: SimState, raw: string): Result {
   st.t += 9
   const line = raw.trim().replace(/^\$\s*/, '')
@@ -242,6 +507,13 @@ export function run(st: SimState, raw: string): Result {
     if (args[1] === 'tunnel') return { out: '✅  Tunnel erfolgreich gestartet – LoadBalancer-Services erhalten nun eine EXTERNAL-IP (minikube-Eigenheit; in der Cloud übernimmt das der Cloud Controller).' }
     return { out: 'Dieser minikube-Befehl ist im Simulator nicht verfügbar.', err: true }
   }
+  if (args[0] === 'ssh') {
+    const n = st.nodes.find(n => n.name === args[1])
+    if (!n) return { out: `ssh: Could not resolve hostname ${args[1] ?? ''}: Name or service not known`, err: true }
+    st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
+  }
+  if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
+  if (st.host) { const r = hostCmd(st, line, args); if (r) return r }
   if (args[0] === 'cat' && args[1]) { const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
   if (args[0] === 'sed' && args[1] === '-i') {
     const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const f = st.files[args[3]]
@@ -290,7 +562,7 @@ export function run(st: SimState, raw: string): Result {
       if (!list.length && !sys) return { out: `No resources found in ${ns} namespace.` }
       const hdr = [...nsHdr, 'NAME', 'READY', 'STATUS', 'RESTARTS', 'AGE', ...(wide ? ['IP', 'NODE'] : []), ...labelCols.map(c => c.toUpperCase()), ...(showLabels ? ['LABELS'] : [])]
       const sysRows = sys ? SYSTEM.map(n => [...(all ? ['kube-system'] : []), n, '1/1', 'Running', '0', '2d', ...(wide ? ['10.244.0.2', 'minikube'] : [])]) : []
-      const usr = ns === 'kube-system' && !all ? [] : list.map(p => [...nsCol(p), p.name, p.pending ? '0/1' : '1/1', p.pending ? 'Pending' : 'Running', String(p.restarts), age(st, p.created), ...(wide ? [p.pending ? '<none>' : p.ip, p.pending ? '<none>' : p.node] : []), ...labelCols.map(c => p.labels[c] ?? ''), ...(showLabels ? [lbl(p.labels)] : [])])
+      const usr = list.map(p => [...nsCol(p), p.name, p.pending || p.status ? '0/1' : '1/1', p.status ?? (p.pending ? 'Pending' : 'Running'), String(p.restarts), age(st, p.created), ...(wide ? [p.pending ? '<none>' : p.ip, p.pending ? '<none>' : p.node] : []), ...labelCols.map(c => p.labels[c] ?? ''), ...(showLabels ? [lbl(p.labels)] : [])])
       return { out: table([hdr, ...usr, ...sysRows]) }
     }
     if ((kind === 'deployment' || kind === 'deploy') && /(^|\s)(-o|--output)(=|\s)?yaml(\s|$)/.test(rest.join(' '))) {
@@ -325,9 +597,26 @@ export function run(st: SimState, raw: string): Result {
       if (!l.length) return { out: 'No resources found' }
       return { out: table([['NAME', 'STATUS', 'ROLES', 'AGE', 'VERSION', ...(wide ? ['INTERNAL-IP'] : []), ...labelCols.map(c => c.toUpperCase()), ...(showLabels ? ['LABELS'] : [])], ...l.map(n => [n.name, n.unschedulable ? 'Ready,SchedulingDisabled' : 'Ready', n.role, '2d', 'v1.30.0', ...(wide ? [n.ip] : []), ...labelCols.map(c => n.labels[c] ?? ''), ...(showLabels ? [lbl(n.labels)] : [])])]) }
     }
+    if (kind === 'daemonset' || kind === 'ds') {
+      const l = inNs(st.daemonsets)
+      const kp = (all || ns === 'kube-system') ? [[...(all ? ['kube-system'] : []), 'kube-proxy', String(st.nodes.length), String(st.nodes.length), String(st.nodes.length), String(st.nodes.length), String(st.nodes.length), 'kubernetes.io/os=linux', '2d']] : []
+      if (!l.length && !kp.length) return { out: `No resources found in ${ns} namespace.` }
+      return { out: table([[...nsHdr, 'NAME', 'DESIRED', 'CURRENT', 'READY', 'UP-TO-DATE', 'AVAILABLE', 'NODE SELECTOR', 'AGE'], ...kp, ...l.map(d => { const n = st.pods.filter(p => p.ds === d.name && p.ns === d.ns).length; const sel = Object.entries(d.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>'; return [...nsCol(d), d.name, String(n), String(n), String(n), String(n), String(n), sel, age(st, d.created)] })]) }
+    }
+    if (kind === 'priorityclass' || kind === 'pc') {
+      return { out: table([['NAME', 'VALUE', 'GLOBAL-DEFAULT', 'AGE', 'PREEMPTIONPOLICY'], ['system-cluster-critical', '2000000000', 'false', '2d', 'PreemptLowerPriority'], ['system-node-critical', '2000001000', 'false', '2d', 'PreemptLowerPriority'], ...st.priorityClasses.map(c => [c.name, String(c.value), String(!!c.globalDefault), age(st, 0), 'PreemptLowerPriority'])]) }
+    }
+    if (kind === 'limitrange' || kind === 'limit') {
+      const l = inNs(st.limitRanges); if (!l.length) return { out: `No resources found in ${ns} namespace.` }
+      return { out: table([[...nsHdr, 'NAME', 'CREATED AT'], ...l.map(x => [...nsCol(x), x.name, '2024-01-01T00:00:00Z'])]) }
+    }
+    if (kind === 'event' || kind === 'ev') {
+      const l = st.events; if (!l.length) return { out: `No resources found in ${ns} namespace.` }
+      return { out: table([['LAST SEEN', 'TYPE', 'REASON', 'OBJECT', ...(wide ? ['SUBOBJECT', 'SOURCE'] : []), 'MESSAGE'], ...l.map(e => [`${Math.max(1, st.t - e.t)}s`, e.type, e.reason, e.obj, ...(wide ? ['', e.from] : []), e.msg])]) }
+    }
     if (kind === 'resourcequota' || kind === 'quota') {
       const l = inNs(st.quotas); if (!l.length) return { out: `No resources found in ${ns} namespace.` }
-      return { out: table([[...nsHdr, 'NAME', 'AGE', 'REQUEST'], ...l.map(q => [...nsCol(q), q.name, '1m', `pods: ${st.pods.filter(p => p.ns === q.ns).length}/${q.pods}`])]) }
+      return { out: table([[...nsHdr, 'NAME', 'AGE', 'REQUEST'], ...l.map(q => [...nsCol(q), q.name, '1m', quotaLines(st, q).map(x => `${x[0]}: ${x[1]}/${x[2]}`).join(', ')])]) }
     }
     if (kind === 'all') {
       const pods = inNs(st.pods).map(p => [`pod/${p.name}`, '1/1', 'Running', String(p.restarts), age(st, p.created)])
@@ -355,9 +644,10 @@ export function run(st: SimState, raw: string): Result {
   }
   if (cmd === 'create' && (rest[0] === 'quota' || rest[0] === 'resourcequota')) {
     const name = rest[1]; const hard = flagVal(rest, 'hard') ?? ''
+    const kv: Record<string, string> = Object.fromEntries(hard.split(',').filter(Boolean).map(x => x.split('=') as [string, string]))
     const m = /pods=(\d+)/.exec(hard)
-    if (!name || !m) return { out: 'error: im Labor wird `--hard=pods=N` unterstützt', err: true }
-    st.quotas.push({ name, ns, pods: Number(m[1]) }); reconcile(st); return { out: `resourcequota/${name} created` }
+    if (!name || !Object.keys(kv).length) return { out: 'error: im Labor werden `--hard=pods=N` und requests.cpu / requests.memory / limits.cpu / limits.memory unterstützt', err: true }
+    st.quotas.push({ name, ns, pods: m ? Number(m[1]) : Infinity, hard: { rcpu: parseCpu(kv['requests.cpu']), rmem: parseMem(kv['requests.memory']), lcpu: parseCpu(kv['limits.cpu']), lmem: parseMem(kv['limits.memory']) } }); reconcile(st); return { out: `resourcequota/${name} created` }
   }
   if (cmd === 'create' && rest[0] === 'deployment') {
     const name = rest[1]; const image = flagVal(rest, 'image'); const replicas = Number(flagVal(rest, 'replicas') ?? 1)
@@ -375,7 +665,7 @@ export function run(st: SimState, raw: string): Result {
     if (st.pods.some(p => p.name === name && p.ns === ns)) return { out: `Error from server (AlreadyExists): pods "${name}" already exists`, err: true }
     const q = st.quotas.find(q => q.ns === ns)
     if (q && st.pods.filter(p => p.ns === ns).length >= q.pods) return { out: `Error from server (Forbidden): pods "${name}" is forbidden: exceeded quota: ${q.name}, requested: pods=1, used: pods=${q.pods}, limited: pods=${q.pods}`, err: true }
-    { const np: SPod = { name, ns, owner: null, node: '', image, labels: { run: name }, ip: ip(st), created: st.t, restarts: 0 }; st.pods.push(np); placePod(st, np) }; reconcile(st)
+    { const np: SPod = { name, ns, owner: null, node: '', image, labels: { run: name }, ip: ip(st), created: st.t, restarts: 0 }; const aerr = admit(st, np); if (aerr) return { out: `Error from server (Forbidden): ${aerr}`, err: true }; st.pods.push(np); placePod(st, np) }; reconcile(st)
     return { out: `pod/${name} created` }
   }
   if (cmd === 'expose') {
@@ -397,6 +687,7 @@ export function run(st: SimState, raw: string): Result {
     const fname = rest[(rest.includes('-f') ? rest.indexOf('-f') : rest.indexOf('--filename')) + 1]
     const f = st.files[fname]
     if (!f) return { out: `error: the path "${fname}" does not exist`, err: true }
+    if (f.kind === 'Object') return objectOp(st, cmd, f, fname, ns)
     if (f.kind === 'Pod' || f.kind === 'Binding') return podFileOp(st, cmd, f, fname, ns, rest)
     const pf = parseFile(f)
     const ex = st.deploys.find(d => d.name === pf.name && d.ns === ns)
@@ -452,6 +743,22 @@ export function run(st: SimState, raw: string): Result {
     return { out: `error: cannot scale "${target[0] ?? ''}"`, err: true }
   }
 
+  if (cmd === 'set' && rest[0] === 'resources') {
+    const [k, name] = (rest[1] ?? '').includes('/') ? rest[1].split('/') : [rest[1], rest[2]]
+    const d = st.deploys.find(d => d.name === name && d.ns === ns)
+    if (!k?.startsWith('deploy') || !d) return { out: `Error from server (NotFound): deployments.apps "${name ?? ''}" not found`, err: true }
+    const rq = flagVal(rest, 'requests'), lm = flagVal(rest, 'limits')
+    if (!rq && !lm) return { out: 'error: you must specify an update to requests or limits (in the form of --requests/--limits)', err: true }
+    const kv = (v?: string): Record<string, string> => Object.fromEntries((v ?? '').split(',').filter(Boolean).map(x => x.split('=') as [string, string]))
+    const r = kv(rq), l = kv(lm); const sp: PodSpec = { ...(d.spec ?? {}) }
+    const num = (x: string | undefined, f: (v: string) => number | undefined) => (x === undefined ? undefined : f(x))
+    for (const [o, key] of [[r, 'req'], [l, 'lim']] as const) for (const [rk, rv] of Object.entries(o)) if (rk !== 'cpu' && rk !== 'memory' || (rk === 'cpu' ? parseCpu(rv) : parseMem(rv)) === undefined) return { out: `error: invalid resource "${rk}=${rv}" (cpu: 500m, 1; memory: 128Mi, 1Gi)`, err: true }
+    if (rq) sp.req = { cpu: num(r.cpu, parseCpu) ?? sp.req?.cpu ?? 0, mem: num(r.memory, parseMem) ?? sp.req?.mem ?? 0 }
+    if (lm) sp.lim = { cpu: num(l.cpu, parseCpu) ?? sp.lim?.cpu, mem: num(l.memory, parseMem) ?? sp.lim?.mem }
+    if (lm && !rq && !sp.req) sp.req = { cpu: sp.lim?.cpu ?? 0, mem: sp.lim?.mem ?? 0 }
+    sp.containers = 1; d.spec = sp; reconcile(st)
+    return { out: `deployment.apps/${name} resource requirements updated` }
+  }
   // ---------- set image ----------
   if (cmd === 'set' && rest[0] === 'image') {
     const target = rest[1] ?? ''; const [k, name] = target.includes('/') ? target.split('/') : [rest[1], rest[2]]
@@ -479,8 +786,21 @@ export function run(st: SimState, raw: string): Result {
   if (cmd === 'delete') {
     const k = kindOf(rest[0] ?? ''); const name = rest[0]?.includes('/') ? rest[0].split('/')[1] : rest[1]
     if (rest.includes('--all') && !name?.startsWith('-')) return { out: 'Im Labor gesperrt: „--all“ ist zu gefährlich. In echten Clustern löscht es alles Passende im Namespace.', err: true }
+    if (k === 'daemonset' || k === 'ds') {
+      if (!st.daemonsets.some(d => d.name === name && d.ns === ns)) return { out: `Error from server (NotFound): daemonsets.apps "${name ?? ''}" not found`, err: true }
+      st.daemonsets = st.daemonsets.filter(d => !(d.name === name && d.ns === ns)); reconcile(st); return { out: `daemonset.apps "${name}" deleted` }
+    }
+    if (k === 'priorityclass' || k === 'pc') {
+      if (!st.priorityClasses.some(c => c.name === name)) return { out: `Error from server (NotFound): priorityclasses.scheduling.k8s.io "${name ?? ''}" not found`, err: true }
+      st.priorityClasses = st.priorityClasses.filter(c => c.name !== name); return { out: `priorityclass.scheduling.k8s.io "${name}" deleted` }
+    }
+    if (k === 'limitrange' || k === 'limits') {
+      if (!st.limitRanges.some(l => l.name === name && l.ns === ns)) return { out: `Error from server (NotFound): limitranges "${name ?? ''}" not found`, err: true }
+      st.limitRanges = st.limitRanges.filter(l => !(l.name === name && l.ns === ns)); return { out: `limitrange "${name}" deleted` }
+    }
     if (k === 'pod' || k === 'po') {
       const p = st.pods.find(p => p.name === name && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${name ?? ''}" not found`, err: true }
+      if (p.static) { p.created = st.t; p.ip = ip(st); st.deletedPods++; return { out: `pod "${name}" deleted` } }   // Mirror-Pod: das kubelet legt ihn sofort neu an
       st.pods = st.pods.filter(x => x !== p); st.deletedPods++; reconcile(st); return { out: `pod "${name}" deleted` }
     }
     if (k === 'deployment' || k === 'deploy') {
@@ -556,28 +876,45 @@ export function run(st: SimState, raw: string): Result {
     const e = endpointsOf(st, s)
     return { out: `Name:              ${s.name}\nNamespace:         ${s.ns}\nSelector:          ${lbl(s.selector)}\nType:              ${s.type}\nIP:                ${s.clusterIP}\nPort:              <unset>  ${s.port}/TCP\nTargetPort:        ${s.targetPort}/TCP\n${s.nodePort ? `NodePort:          <unset>  ${s.nodePort}/TCP\n` : ''}Endpoints:         ${e.length ? e.map(p => `${p.ip}:${s.targetPort}`).join(',') : '<none>'}` }
   }
+  if (cmd === 'describe' && (rest[0] === 'daemonset' || rest[0] === 'ds' || rest[0] === 'daemonsets')) {
+    const d = st.daemonsets.find(d => d.name === rest[1] && d.ns === ns); if (!d) return { out: `Error from server (NotFound): daemonsets.apps "${rest[1] ?? ''}" not found`, err: true }
+    const n = st.pods.filter(p => p.ds === d.name && p.ns === d.ns)
+    return { out: `Name:           ${d.name}\nSelector:       ${lbl(d.labels)}\nNode-Selector:  ${Object.entries(d.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>'}\nLabels:         <none>\nDesired Number of Nodes Scheduled: ${n.length}\nCurrent Number of Nodes Scheduled: ${n.length}\nNumber of Nodes Scheduled with Up-to-date Pods: ${n.length}\nPods Status:    ${n.length} Running / 0 Waiting / 0 Succeeded / 0 Failed\nPod Template:\n  Containers:\n   ${baseName(d.image)}:\n    Image:  ${d.image}\nNodes: ${n.map(p => p.node).join(', ') || '<none>'}` }
+  }
+  if (cmd === 'describe' && (rest[0] === 'limitrange' || rest[0] === 'limits')) {
+    const l = st.limitRanges.find(x => x.name === rest[1] && x.ns === ns); if (!l) return { out: `Error from server (NotFound): limitranges "${rest[1] ?? ''}" not found`, err: true }
+    const row = (res: 'cpu' | 'memory') => { const k = res === 'cpu' ? 'cpu' : 'mem'; const f = res === 'cpu' ? fmtCpu : fmtMem; const g = (o?: Partial<Res>) => (o?.[k] !== undefined ? f(o[k]!) : '-'); return `Container   ${res.padEnd(7)} ${g(l.min)}   ${g(l.max)}   ${g(l.defReq)}              ${g(l.def)}                    -` }
+    return { out: `Name:       ${l.name}\nNamespace:  ${l.ns}\nType        Resource  Min    Max    Default Request  Default Limit  Max Limit/Request Ratio\n----        --------  ---    ---    ---------------  -------------  -----------------------\n${[...(l.min?.cpu !== undefined || l.max?.cpu !== undefined || l.def?.cpu !== undefined || l.defReq?.cpu !== undefined ? [row('cpu')] : []), ...(l.min?.mem !== undefined || l.max?.mem !== undefined || l.def?.mem !== undefined || l.defReq?.mem !== undefined ? [row('memory')] : [])].join('\n')}` }
+  }
+  if (cmd === 'describe' && (rest[0] === 'priorityclass' || rest[0] === 'pc')) {
+    const c = st.priorityClasses.find(x => x.name === rest[1]); if (!c) return { out: `Error from server (NotFound): priorityclasses.scheduling.k8s.io "${rest[1] ?? ''}" not found`, err: true }
+    return { out: `Name:              ${c.name}\nValue:             ${c.value}\nGlobalDefault:     ${!!c.globalDefault}\nPreemptionPolicy:  PreemptLowerPriority` }
+  }
   if (cmd === 'describe' && (rest[0] === 'quota' || rest[0] === 'resourcequota')) {
     const q = st.quotas.find(q => q.name === rest[1] && q.ns === ns); if (!q) return { out: `Error from server (NotFound): resourcequotas "${rest[1] ?? ''}" not found`, err: true }
-    return { out: `Name:       ${q.name}\nNamespace:  ${q.ns}\nResource    Used  Hard\n--------    ----  ----\npods        ${st.pods.filter(p => p.ns === q.ns).length}     ${q.pods}` }
+    return { out: `Name:       ${q.name}\nNamespace:  ${q.ns}\nResource         Used  Hard\n--------         ----  ----\n${quotaLines(st, q).map(x => `${x[0].padEnd(16)} ${x[1].padEnd(5)} ${x[2]}`).join('\n')}` }
   }
   if (cmd === 'describe' && (rest[0] === 'pod' || rest[0] === 'pods' || rest[0] === 'po')) {
     const p = st.pods.find(p => p.name === rest[1] && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${rest[1] ?? ''}" not found`, err: true }
-    const o = p.owner ? `ReplicaSet/${p.owner}` : '<none>'
+    const o = p.owner ? `ReplicaSet/${p.owner}` : p.static ? `Node/${p.node}` : p.ds ? `DaemonSet/${p.ds}` : '<none>'
+    const sname = p.spec?.schedulerName ?? 'default-scheduler'
     const nsel = Object.entries(p.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>'
     const tols = ['node.kubernetes.io/not-ready:NoExecute op=Exists for 300s', 'node.kubernetes.io/unreachable:NoExecute op=Exists for 300s', ...(p.spec?.tolerations ?? []).map(t => `${t.key ?? ''}${t.value !== undefined && t.operator !== 'Exists' ? '=' + t.value : ''}${t.effect ? ':' + t.effect : ''} op=${t.operator ?? 'Equal'}`.trim())]
     const events = p.pending
-      ? (p.reason === 'no-scheduler' ? 'Events:            <none>' : `Events:\n  Type     Reason            Age   From               Message\n  ----     ------            ----  ----               -------\n  Warning  FailedScheduling  ${age(st, p.created)}   default-scheduler  ${p.reason ?? ''}`)
-      : `Events:\n  Type    Reason     From               Message\n  ----    ------     ----               -------\n${p.spec?.nodeName ? '' : `  Normal  Scheduled  default-scheduler  Successfully assigned ${p.ns}/${p.name} to ${p.node}\n`}  Normal  Pulled     kubelet            Container image "${p.image}" already present on machine\n  Normal  Created    kubelet            Created container ${baseName(p.image)}\n  Normal  Started    kubelet            Started container ${baseName(p.image)}`
-    return { out: `Name:             ${p.name}\nNamespace:        ${p.ns}\nNode:             ${p.pending ? '<none>' : `${p.node}/${st.nodes.find(n => n.name === p.node)?.ip ?? ''}`}\nLabels:           ${lbl(p.labels).replace(/,/g, ', ') || '<none>'}\nStatus:           ${p.pending ? 'Pending' : 'Running'}\nIP:               ${p.pending ? '' : p.ip}\nControlled By:    ${o}\nContainers:\n  ${baseName(p.image)}:\n    Image:          ${p.image}\n    State:          ${p.pending ? 'Waiting' : 'Running'}\n    Restart Count:  ${p.restarts}\nNode-Selectors:   ${nsel}\nTolerations:      ${tols.join('\n                  ')}\n${events}` }
+      ? ((p.reason === 'no-scheduler' || (p.reason ?? '').startsWith('sched:')) ? 'Events:            <none>' : `Events:\n  Type     Reason            Age   From               Message\n  ----     ------            ----  ----               -------\n  Warning  FailedScheduling  ${age(st, p.created)}   ${sname}  ${p.reason ?? ''}`)
+      : `Events:\n  Type    Reason     From               Message\n  ----    ------     ----               -------\n${p.spec?.nodeName || p.static ? '' : `  Normal  Scheduled  ${(p.by ?? sname).padEnd(17)}  Successfully assigned ${p.ns}/${p.name} to ${p.node}\n`}  Normal  Pulled     kubelet            Container image "${p.image}" already present on machine\n  Normal  Created    kubelet            Created container ${baseName(p.image)}\n  Normal  Started    kubelet            Started container ${baseName(p.image)}`
+    return { out: `Name:             ${p.name}\nNamespace:        ${p.ns}\nNode:             ${p.pending ? '<none>' : `${p.node}/${st.nodes.find(n => n.name === p.node)?.ip ?? ''}`}\nLabels:           ${lbl(p.labels).replace(/,/g, ', ') || '<none>'}\nStatus:           ${p.status ?? (p.pending ? 'Pending' : 'Running')}\nPriority:         ${p.prio ?? 0}\nIP:               ${p.pending ? '' : p.ip}\nControlled By:    ${o}\nContainers:\n  ${baseName(p.image)}:\n    Image:          ${p.image}\n    State:          ${p.pending ? 'Waiting' : 'Running'}\n    Restart Count:  ${p.restarts}\n${resBlock(p)}QoS Class:       ${qos(p)}\nNode-Selectors:   ${nsel}\nTolerations:      ${tols.join('\n                  ')}\n${events}` }
   }
   if (cmd === 'describe' && (rest[0] === 'node' || rest[0] === 'nodes' || rest[0] === 'no')) {
     const n = st.nodes.find(n => n.name === rest[1]); if (!n) return { out: `Error from server (NotFound): nodes "${rest[1] ?? ''}" not found`, err: true }
     const labs = Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)
     const pods = st.pods.filter(p => p.node === n.name)
-    return { out: `Name:               ${n.name}\nRoles:              ${n.role === 'control-plane' ? 'control-plane' : '<none>'}\nLabels:             ${labs.join('\n                    ')}\nTaints:             ${n.taints.length ? n.taints.map(taintStr).join('\n                    ') : '<none>'}\nUnschedulable:      ${!!n.unschedulable}\nNon-terminated Pods:  (${pods.length} in total)\n  Namespace  Name\n  ---------  ----\n${pods.map(p => `  ${p.ns.padEnd(9)}  ${p.name}`).join('\n') || '  (keine)'}` }
+    return { out: `Name:               ${n.name}\nRoles:              ${n.role === 'control-plane' ? 'control-plane' : '<none>'}\nLabels:             ${labs.join('\n                    ')}\nTaints:             ${n.taints.length ? n.taints.map(taintStr).join('\n                    ') : '<none>'}\nUnschedulable:      ${!!n.unschedulable}\nCapacity:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nAllocatable:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nNon-terminated Pods:  (${pods.length} in total)\n  Namespace  Name  CPU Requests  Memory Requests\n  ---------  ----  ------------  ---------------\n${pods.map(p => `  ${p.ns.padEnd(9)}  ${p.name}  ${p.spec?.req ? `${fmtCpu(p.spec.req.cpu)} (${Math.round(p.spec.req.cpu / n.cpu * 100)}%)` : '0 (0%)'}  ${p.spec?.req ? `${fmtMem(p.spec.req.mem)} (${Math.round(p.spec.req.mem / n.mem * 100)}%)` : '0 (0%)'}`).join('\n') || '  (keine)'}\nAllocated resources:\n  Resource  Requests\n  --------  --------\n  cpu       ${fmtCpu(usedOn(st, n.name).cpu)} (${Math.round(usedOn(st, n.name).cpu / n.cpu * 100)}%)\n  memory    ${fmtMem(usedOn(st, n.name).mem)} (${Math.round(usedOn(st, n.name).mem / n.mem * 100)}%)` }
   }
   if (cmd === 'logs') {
     const p = st.pods.find(p => p.name === rest[0] && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${rest[0] ?? ''}" not found`, err: true }
+    if (p.logs) return { out: p.logs }
+    if (p.schedNames) { const by = st.pods.filter(x => x.by && p.schedNames!.includes(x.by) && x.by !== DEFAULT_SCHED); return { out: `I0101 00:00:01.000000       1 server.go:154] "Starting Kubernetes Scheduler" version="v1.30.0"\nI0101 00:00:02.000000       1 leaderelection.go:250] successfully acquired lease ${ns}/${p.name}\n${by.map(x => `I0101 00:00:05.000000       1 schedule_one.go:314] "Successfully bound pod to node" pod="${x.ns}/${x.name}" node="${x.node}"`).join('\n')}`.trim() } }
     return { out: baseName(p.image) === 'mongo' ? '{"t":"…","s":"I","c":"NETWORK","msg":"Waiting for connections","attr":{"port":27017}}' : baseName(p.image) === 'nginx' ? '/docker-entrypoint.sh: Configuration complete; ready for start up' : `(Logs von ${p.image})` }
   }
   if (cmd === 'exec') {
@@ -653,6 +990,12 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'podPending': return st.pods.some(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.pending)
     case 'spread': { const l = st.pods.filter(p => p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1] && isUp(p)); return l.length >= g.n && l.every(p => g.nodes.includes(p.node)) }
     case 'podLabel': { const x = st.pods.find(p => p.name === g.pod && p.ns === (g.ns ?? 'default')); return !!x && (g.value === null ? x.labels[g.key] === undefined : x.labels[g.key] === g.value) }
+    case 'dsOn': { const on = st.pods.filter(p => p.ds === g.ds && p.ns === (g.ns ?? 'default')).map(p => p.node).sort(); return JSON.stringify(on) === JSON.stringify([...g.nodes].sort()) }
+    case 'schedBy': return st.pods.some(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && isUp(p) && p.by === g.by)
+    case 'manifest': { const n = st.nodes.find(n => n.name === g.node); return !!n && (g.file in n.manifests) === g.has }
+    case 'podStatus': return st.pods.some(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && (p.status ?? (p.pending ? 'Pending' : 'Running')) === g.status)
+    case 'podRes': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && (g.cpu === undefined || p.spec?.req?.cpu === g.cpu) && (g.mem === undefined || p.spec?.req?.mem === g.mem) }
+    case 'exists': return g.kind === 'priorityclass' ? st.priorityClasses.some(c => c.name === g.name) : g.kind === 'limitrange' ? st.limitRanges.some(l => l.name === g.name && l.ns === (g.ns ?? 'default')) : g.kind === 'resourcequota' ? st.quotas.some(q => q.name === g.name && q.ns === (g.ns ?? 'default')) : st.daemonsets.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'noPodOn': return !st.pods.some(p => p.node === g.node && (!g.label || p.labels[g.label[0]] === g.label[1]))
     case 'nodeLabel': { const n = st.nodes.find(n => n.name === g.node); return !!n && (g.value === null ? n.labels[g.key] === undefined : n.labels[g.key] === g.value) }
     case 'nodeTaint': { const n = st.nodes.find(n => n.name === g.node); const has = !!n?.taints.some(t => t.key === g.key && (!g.effect || t.effect === g.effect)); return !!n && has === g.has }
