@@ -1,0 +1,189 @@
+// ===== Inhalts-Datenmodell (statisch, versioniert im Code) =====
+export type SkillId =
+  | 'architecture' | 'workloads' | 'networking' | 'storage' | 'scheduling'
+  | 'security' | 'configuration' | 'troubleshooting' | 'operations'
+
+/** Unterscheidung laut Anforderung: Grundlagen / Fortgeschritten / Produktion */
+export type Level = 'basics' | 'advanced' | 'production'
+
+export type CompId =
+  | 'kubectl' | 'api' | 'etcd' | 'sched' | 'cm' | 'kubelet' | 'runtime' | 'proxy' | 'pod'
+
+export interface Concept {
+  id: string
+  title: string
+  skill: SkillId
+  /** Kurzdefinition – wird im Codex und in der Wiederholungsplanung angezeigt */
+  summary: string
+}
+
+export type TheoryBlock =
+  | { t: 'text'; md: string }
+  | { t: 'callout'; kind: 'why' | 'internal' | 'pitfall' | 'best' | 'source' | 'debug'; title?: string; md: string }
+  | { t: 'code'; lang: 'yaml' | 'bash' | 'text'; code: string; caption?: string }
+  | { t: 'diagram'; id: DiagramId; caption?: string }
+  | { t: 'compare'; head: string[]; rows: string[][]; caption?: string }
+  | { t: 'steps'; title?: string; steps: { title: string; md: string }[] }
+
+export type DiagramId = 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
+
+export interface TheoryPage {
+  title: string
+  level: Level
+  blocks: TheoryBlock[]
+}
+
+// ----- Aufgaben -----
+interface TaskBase {
+  id: string
+  /** Konzepte, die diese Aufgabe prüft (mehrere = gemischte/kapitelübergreifende Aufgabe) */
+  concepts: string[]
+  prompt: string
+  hint?: string
+  explain: string
+  /** Nur im Bosskampf, nie in Wiederholungen (z. B. Mehrschritt-Szenarien) */
+  bossOnly?: boolean
+}
+export interface ChoiceTask extends TaskBase { kind: 'choice'; code?: string; options: { text: string; why: string }[]; correct: number }
+export interface MultiTask extends TaskBase { kind: 'multi'; options: { text: string; correct: boolean; why: string }[] }
+export interface OrderTask extends TaskBase { kind: 'order'; items: string[] }
+export interface ClassifyTask extends TaskBase { kind: 'classify'; categories: string[]; items: { text: string; cat: number; why: string }[] }
+export interface TerminalTask extends TaskBase {
+  kind: 'terminal'
+  /** Reguläre Ausdrücke (gegen normalisierte Eingabe, ohne führendes "$") */
+  accept: string[]
+  example: string
+  output: string
+  near?: { re: string; msg: string }[]
+}
+export interface YamlTask extends TaskBase {
+  kind: 'yaml'
+  code: string
+  bugs: { line: number; why: string; fixes: string[]; fix: number }[]
+}
+export interface FillTask extends TaskBase { kind: 'fill'; template: string; blanks: { options: string[]; correct: number; why: string }[] }
+export interface FlowTask extends TaskBase {
+  kind: 'flow'
+  steps: { text: string; actor: CompId; why: string }[]
+}
+export interface DiagnoseTask extends TaskBase {
+  kind: 'diagnose'
+  scenario: string
+  commands: { label: string; re: string; out: string; clue?: boolean }[]
+  needClues: number
+  question: string
+  options: { text: string; why: string }[]
+  correct: number
+}
+export interface ScheduleTask extends TaskBase {
+  kind: 'schedule'
+  pod: { name: string; cpu: number; mem: number }
+  nodes: { name: string; cpu: number; mem: number; note?: string }[]
+}
+export type Task = ChoiceTask | MultiTask | OrderTask | ClassifyTask | TerminalTask | YamlTask | FillTask | FlowTask | DiagnoseTask | ScheduleTask
+
+export interface Mission {
+  id: string
+  zoneId: string
+  order: number
+  title: string
+  /** Quellseite, z. B. "1.4" */
+  sourceId: string
+  difficulty: 1 | 2 | 3 | 4 | 5
+  minutes: number
+  alert: string
+  briefing: string
+  theory: TheoryPage[]
+  challenges: Task[]
+  quiz: Task[]
+  concepts: Concept[]
+  reward: { xp: number; credits: number; item?: string; lore: string }
+  summary: string[]
+}
+
+export interface BossStage { title: string; story: string; task: Task }
+export interface Boss {
+  zoneId: string
+  name: string
+  tagline: string
+  intro: string
+  stages: BossStage[]
+  victory: string
+  reward: { xp: number; credits: number; item?: string }
+}
+
+export interface Zone {
+  id: string
+  index: number
+  title: string
+  subtitle: string
+  sector: string
+  skill: SkillId
+  sources: string[] // Quellseiten-IDs
+  story: string
+  icon: string
+}
+
+export interface SourcePage {
+  id: string // "1.4"
+  slug: string
+  title: string
+  zoneId: string
+  difficulty: 1 | 2 | 3 | 4 | 5
+  level: Level
+  goals: string
+  concepts: string[]
+  needs: string[]
+}
+
+// ===== Spielstand (persistiert) =====
+export type KState = 'new' | 'learned' | 'reviewing' | 'secure' | 'mastered'
+
+export interface Card {
+  conceptId: string
+  step: number
+  ease: number
+  intervalMin: number
+  due: number
+  reps: number
+  lapses: number
+  streak: number
+  seen: number
+  correct: number
+  wrong: number
+  firstLearned: number
+  lastReview: number | null
+}
+
+export interface MissionRecord { completedAt: number; plays: number; bestScore: number; perfect: boolean }
+export interface BossRecord { defeatedAt: number; attempts: number; bestStars: number }
+export interface MistakeEntry { taskId: string; prompt: string; concepts: string[]; count: number; lastAt: number; lastAnswer: string; resolved: number }
+export interface TaskStat { seen: number; correct: number; wrong: number; last: number }
+export interface LogEntry { at: number; text: string; kind: 'xp' | 'mission' | 'boss' | 'review' | 'ach' | 'sys' }
+
+export interface Settings {
+  animations: boolean
+  sound: boolean
+  volume: number
+  clockOffsetMs: number
+}
+
+export interface GameState {
+  schema: number
+  createdAt: number
+  updatedAt: number
+  profile: { name: string; avatar: string; title: string; accent: string; frame: string; prompt: string; onboarded: boolean }
+  xp: number
+  credits: number
+  missions: Record<string, MissionRecord>
+  bosses: Record<string, BossRecord>
+  cards: Record<string, Card>
+  mistakes: Record<string, MistakeEntry>
+  taskStats: Record<string, TaskStat>
+  achievements: Record<string, number>
+  inventory: string[]
+  settings: Settings
+  log: LogEntry[]
+  streak: { days: number; lastDay: string }
+  reviews: { sessions: number; answered: number; correct: number; last: number }
+}
