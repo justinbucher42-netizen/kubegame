@@ -1,13 +1,14 @@
 import type { Boss, Concept, Mission, Task, Zone } from '../core/types'
 import { ZONES, SOURCE_PAGES } from './sourceMap'
 import { z01Missions, z01Boss } from './z01'
+import { z02Missions, z02Boss } from './z02'
 
 /**
  * Neue Kapitel hinzufügen: Datei content/zNN/ anlegen (Missionen + Boss) und hier eintragen.
  * Alles Weitere (Karte, Freischaltung, SRS, Review, Skilltree) ist datengetrieben.
  */
-export const MISSIONS: Mission[] = [...z01Missions]
-export const BOSSES: Boss[] = [z01Boss]
+export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions]
+export const BOSSES: Boss[] = [z01Boss, z02Boss]
 
 export { ZONES, SOURCE_PAGES }
 export const zoneById = (id: string): Zone => ZONES.find(z => z.id === id)!

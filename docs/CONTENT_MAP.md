@@ -26,11 +26,11 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [0.0](https://smcgown.com/blog/kubernetes/kubernetes-for-dummies/) | Kubernetes für Einsteiger (Minikube-Praxis) | Grundlagen | ●○○○○ | Minikube starten, Deployment erstellen, bearbeiten, debuggen, löschen, Konfigurationsdateien anwenden | Minikube, Deployment, kubectl-Grundbefehle, Debugging | – |
-| ⬜ | [1.9](https://smcgown.com/blog/kubernetes/1-9-pods/) | Pods | Grundlagen | ●○○○○ | Pod als kleinste Einheit; Pod-YAML mit apiVersion/kind/metadata/spec | Pod, YAML-Grundstruktur, kubectl run/create | 1.1 |
-| ⬜ | [1.10](https://smcgown.com/blog/kubernetes/1-10-replicasets/) | ReplicaSets | Grundlagen | ●●○○○ | Replikation, Selector/Labels, Skalierung | ReplicaSet, Replication Controller, selector, scale | 1.9, 2.2 |
-| ⬜ | [1.11](https://smcgown.com/blog/kubernetes/1-11-deployments/) | Deployments | Grundlagen | ●●○○○ | Deployment als Schicht über ReplicaSets; Rolling Updates | Deployment, ReplicaSet | 1.10 |
-| ⬜ | [1.12](https://smcgown.com/blog/kubernetes/1-12-certification-tips/) | Zertifizierungs-Tipps | Grundlagen | ●○○○○ | Imperative Kurzbefehle und Schnellzugriff auf YAML (dry-run) | --dry-run=client -o yaml, Aliase | 1.11 |
+| ✅ | [0.0](https://smcgown.com/blog/kubernetes/kubernetes-for-dummies/) | Kubernetes für Einsteiger (Minikube-Praxis) | Grundlagen | ●○○○○ | Minikube starten, Deployment erstellen, bearbeiten, debuggen, löschen, Konfigurationsdateien anwenden | Minikube, Deployment, kubectl-Grundbefehle, Debugging | – |
+| ✅ | [1.9](https://smcgown.com/blog/kubernetes/1-9-pods/) | Pods | Grundlagen | ●○○○○ | Pod als kleinste Einheit; Pod-YAML mit apiVersion/kind/metadata/spec | Pod, YAML-Grundstruktur, kubectl run/create | 1.1 |
+| ✅ | [1.10](https://smcgown.com/blog/kubernetes/1-10-replicasets/) | ReplicaSets | Grundlagen | ●●○○○ | Replikation, Selector/Labels, Skalierung | ReplicaSet, Replication Controller, selector, scale | 1.9, 2.2 |
+| ✅ | [1.11](https://smcgown.com/blog/kubernetes/1-11-deployments/) | Deployments | Grundlagen | ●●○○○ | Deployment als Schicht über ReplicaSets; Rolling Updates | Deployment, ReplicaSet | 1.10 |
+| ✅ | [1.12](https://smcgown.com/blog/kubernetes/1-12-certification-tips/) | Zertifizierungs-Tipps | Grundlagen | ●○○○○ | Imperative Kurzbefehle und Schnellzugriff auf YAML (dry-run) | --dry-run=client -o yaml, Aliase | 1.11 |
 
 ## Sektor 3 · Services & Namespaces – Adressierbarkeit und Isolation
 

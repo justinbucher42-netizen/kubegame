@@ -52,7 +52,7 @@ if (!after.bosses.z01) throw new Error('boss not saved')
 log('  Boss-Sterne', after.bosses.z01.bestStars, 'XP', after.xp, 'Level-Titel', after.profile.title, 'Erfolge', Object.keys(after.achievements).join(','))
 
 // Zone 2 darf nun nicht mehr gesperrt sein, aber versiegelt
-await page.goto(BASE + '#/zone/z02'); await page.getByText('Noch nicht rekonstruiert').waitFor(); await shot('07-zone2-sealed')
+await page.goto(BASE + '#/zone/z02'); await page.getByText('Pod-Foundry').first().waitFor(); await page.getByText('Die Minikube-Werkbank').waitFor(); await shot('07-zone2-open')
 await page.goto(BASE + '#/map'); await page.waitForLoadState('networkidle'); await shot('08-map')
 await page.goto(BASE + '#/'); await shot('09-dashboard-after')
 await page.goto(BASE + '#/zone/z01'); await shot('10-zone1')

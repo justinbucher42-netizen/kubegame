@@ -4,6 +4,7 @@ import { Play, RotateCcw, ChevronRight, ChevronDown } from 'lucide-react'
 import ClusterDiagram from './ClusterDiagram'
 import type { CompId, DiagramId } from '../core/types'
 import { Md } from '../ui/common'
+import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
   const [mode, setMode] = useState<'old' | 'new'>('new')
@@ -168,7 +169,7 @@ function ControllerLoop() {
   )
 }
 
-export function Diagram({ id }: { id: DiagramId }) {
+export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
   switch (id) {
     case 'cluster': return <div className="panel p-3"><ClusterDiagram explorer /></div>
     case 'cri': return <CriDiagram />
@@ -177,5 +178,10 @@ export function Diagram({ id }: { id: DiagramId }) {
     case 'service-proxy': return <ServiceProxy />
     case 'scheduler-phases': return <SchedulerPhases />
     case 'controller-loop': return <ControllerLoop />
+    case 'rs-sim': return <RsSim />
+    case 'rollout-sim': return <RolloutSim />
+    case 'yaml-anatomy': return <YamlAnatomy variant={variant} />
+    case 'pod-anatomy': return <PodAnatomy />
+    case 'kubectl-lab': return <KubectlLab variant={variant} />
   }
 }

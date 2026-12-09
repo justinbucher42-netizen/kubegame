@@ -1,3 +1,4 @@
+import { expandSolution, newSim, run, checkGoal } from './kubesim'
 import { describe, it, expect } from 'vitest'
 import { MISSIONS, BOSSES, TASKS, CONCEPTS, ZONES, SOURCE_PAGES, missionsOfZone } from '../content'
 import type { Task } from './types'
@@ -46,6 +47,15 @@ describe('Inhaltsintegrität', () => {
         case 'flow': expect(t.steps.length).toBeGreaterThanOrEqual(3); break
         case 'diagnose': expect(t.commands.filter(c => c.clue).length).toBeGreaterThanOrEqual(t.needClues); expect(t.correct).toBeLessThan(t.options.length); t.commands.forEach(c => expect(() => new RegExp(c.re)).not.toThrow()); break
         case 'schedule': expect(t.nodes.some(n => n.cpu >= t.pod.cpu && n.mem >= t.pod.mem), t.id).toBe(true); break
+        case 'lab': {
+          const cmds = expandSolution(t.seed, t.solution)
+          const st = newSim(t.seed)
+          // vor der Lösung darf nicht schon alles erfüllt sein (sonst ist die Aufgabe trivial)
+          expect(t.goals.every(g => checkGoal(st, g.goal)), t.id + ': Ziele schon zu Beginn erfüllt').toBe(false)
+          for (const c of cmds) run(st, c)
+          t.goals.forEach(g => expect(checkGoal(st, g.goal), `${t.id}: Ziel nicht erreicht: ${g.text}`).toBe(true))
+          break
+        }
         case 'yaml': t.bugs.forEach(b => { expect(b.fix).toBeLessThan(b.fixes.length); expect(b.line).toBeLessThanOrEqual(t.code.split('\n').length) }); break
       }
       expect(t.explain.length, t.id).toBeGreaterThan(10)

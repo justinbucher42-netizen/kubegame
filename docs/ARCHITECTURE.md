@@ -17,6 +17,7 @@ src/
   content/     Inhalte (reine Daten)
     sourceMap.ts   alle 90 Quellseiten + 18 Zonen (Lernziele, Stufe, Voraussetzungen)
     z01/           Sektor 01: m11…m18.ts + boss.ts
+    z02/           Sektor 02: m21…m25.ts + boss.ts
     index.ts       Registry – hier neue Zonen eintragen
   sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI)
   ui/          Seiten und Aufgaben-Engine (tasks.tsx: 10 Aufgabentypen)
@@ -50,4 +51,10 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 `StorageAdapter { load, save, clear }` kapselt den Speicher (aktuell localStorage mit rotierendem Backup-Slot, Flush bei `visibilitychange`/`beforeunload`). Eine DB-Variante implementiert nur dieses Interface; `GameState` ist ein einziges serialisierbares Objekt mit `schema`-Version und `migrate()`. Export/Import als JSON mit Validierung.
 
 ## Entwicklungsphasen
-1. ✅ Analyse (Quelle gelesen, 90 Seiten erfasst) 2. ✅ Fundament (Design, Navigation, Dashboard, Karte, Profil, XP, Persistenz, Missionssystem) 3. ✅ Lernsystem (Aufgaben, Tests, SRS, Fehleranalyse, Wissensstatus) 4. ✅ Gameplay (Bosskampf, Skill Tree, Belohnungen, Simulationen für Sektor 01) 5. 🔶 Inhalte: **Sektor 01 vollständig (8 Missionen + Boss)**, Sektoren 02–18 erfasst, aber noch nicht übertragen 6. ✅ QA für Umgesetztes (Vitest + Playwright).
+1. ✅ Analyse (Quelle gelesen, 90 Seiten erfasst) 2. ✅ Fundament (Design, Navigation, Dashboard, Karte, Profil, XP, Persistenz, Missionssystem) 3. ✅ Lernsystem (Aufgaben, Tests, SRS, Fehleranalyse, Wissensstatus) 4. ✅ Gameplay (Bosskampf, Skill Tree, Belohnungen, Simulationen für Sektor 01) 5. 🔶 Inhalte: **Sektor 01 (8 Missionen + Boss) und Sektor 02 (5 Missionen + Boss) vollständig**, Sektoren 03–18 erfasst, aber noch nicht übertragen 6. ✅ QA für Umgesetztes (Vitest + Playwright).
+
+## Sektor 02: Erweiterungen der Engine
+
+- `core/kubesim.ts` – deterministischer **kubectl-Simulator** (Deployment → ReplicaSet → Pods, Selbstheilung, Label-Selektion/Adoption, Rolling Update, `scale`, `set image`, `label`, `delete`, `--dry-run=client`, `apply/create -f` aus virtuellen Dateien). Er bildet *Verhalten* nach, keinen echten Cluster.
+- Neuer Aufgabentyp **`lab`** (`LabTask`): Ziele (`LabGoal`) werden gegen den Simulator geprüft; Musterlösung als Befehlsliste (`<pod:NAME>` wird zur Laufzeit aufgelöst, `expandSolution`). Die Vitest-Suite führt jede Musterlösung aus und prüft, dass die Aufgabe nicht schon zu Beginn gelöst ist.
+- Neue Diagramme (`sims/Workloads.tsx`): `rs-sim` (Selbstheilung/Selektor), `rollout-sim`, `yaml-anatomy` (Pod/ReplicaSet/Deployment, klickbar), `pod-anatomy`, `kubectl-lab` (freies Labor).

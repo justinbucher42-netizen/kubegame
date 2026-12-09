@@ -74,6 +74,46 @@ export async function solveTask(page, t, { wrongFirst = false } = {}) {
     const best = t.nodes.filter(n => !fails(n)).sort((a, b) => (b.cpu - t.pod.cpu) - (a.cpu - t.pod.cpu))[0]
     await page.locator('button.text-left', { hasText: best.name }).click()
     await page.getByRole('button', { name: 'Node wählen' }).click()
+  } else if (k === 'yaml') {
+    const bugs = [...t.bugs].sort((a, b) => a.line - b.line)
+    if (wrongFirst) { await page.locator('div.code button').first().click(); await page.getByRole('button', { name: 'Markierte Zeilen prüfen' }).click(); await page.getByRole('status').waitFor(); await page.locator('div.code button').first().click() }
+    for (const b of bugs) await page.locator('div.code button').nth(b.line - 1).click()
+    await page.getByRole('button', { name: 'Markierte Zeilen prüfen' }).click()
+    for (const b of bugs) {
+      const want = b.fixes[b.fix]
+      const btns = page.locator('button.btn.mono')
+      await btns.first().waitFor()
+      const n = await btns.count(); let hit = -1
+      for (let i = 0; i < n; i++) if ((await btns.nth(i).textContent()) === want) hit = i
+      if (hit < 0) throw new Error('yaml fix not found: ' + want)
+      await btns.nth(hit).click(); await page.waitForTimeout(80)
+    }
+  } else if (k === 'lab') {
+    const cmds = await page.evaluate(async ({ seed, solution }) => { const m = await import('/src/core/kubesim.ts'); return m.expandSolution(seed, solution) }, { seed: t.seed, solution: t.solution })
+    const inp = page.getByLabel('Terminal-Eingabe')
+    for (const c of cmds) { await inp.fill(c); await inp.press('Enter'); await page.waitForTimeout(40) }
+    await page.getByRole('button', { name: 'Ziele abgeben' }).click()
   } else throw new Error('unsupported kind ' + k)
   await page.getByRole('button', { name: /^Weiter/ }).last().click()
 }
+
+export async function onboard(page, name = 'Tester') {
+  await page.goto(BASE); await page.waitForLoadState('networkidle')
+  await page.getByPlaceholder('Operator').fill(name); await page.getByRole('button', { name: /Verbindung aufbauen/ }).click()
+}
+export async function playMission(page, m, opts = {}) {
+  await page.goto(BASE + '#/mission/' + m.id); await page.waitForLoadState('networkidle')
+  await page.getByRole('button', { name: /Auftrag annehmen/ }).click()
+  for (let i = 0; i < m.theory.length; i++) { if (opts.onTheory) await opts.onTheory(i); await page.getByRole('button', { name: /^(Weiter|Zur Herausforderung)/ }).last().click() }
+  let first = true
+  for (const t of m.challenges) { await solveTask(page, t, { wrongFirst: opts.wrong?.(t, first) ?? false }); first = false }
+  for (const t of m.quiz) await solveTask(page, t, { wrongFirst: opts.wrong?.(t, false) ?? false })
+  await page.getByText('Mission abgeschlossen').waitFor()
+}
+export async function playBoss(page, boss) {
+  await page.goto(BASE + '#/boss/' + boss.zoneId); await page.waitForLoadState('networkidle')
+  await page.getByRole('button', { name: /Kampf beginnen/ }).click()
+  for (const [i, st] of boss.stages.entries()) await solveTask(page, st.task, { wrongFirst: i === 0 })
+  await page.getByText('Boss besiegt!').waitFor()
+}
+export const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('kq.save')))

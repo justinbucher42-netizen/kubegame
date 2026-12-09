@@ -1,0 +1,133 @@
+import type { Boss } from '../../core/types'
+
+export const boss02: Boss = {
+  zoneId: 'z02',
+  name: 'KAPSEL-HYDRA Ω-2',
+  tagline: 'Ein Wesen aus verwaisten Pods, falschen Selektoren und hängenden Rollouts.',
+  intro: 'Die Hallen der Pod-Foundry zittern. Aus allen Fließbändern wächst die Kapsel-Hydra: Wo du einen Pod löschst, wachsen zwei Probleme nach. Sie nutzt jede Schwäche – Pods ohne Controller, kaputte Manifeste, falsche Labels und Updates, die hängen bleiben. Nur wer Pod, ReplicaSet und Deployment sicher auseinanderhält und das Zusammenspiel kennt, kann sie bezwingen. Fehler kosten Integrität – lies die Hinweise und lerne.',
+  stages: [
+    {
+      title: 'Phase 1 · Der Pod, der nicht zurückkam',
+      story: 'Die Anwendung `shop` ist nach einem Absturz weg und kommt nicht zurück. Warum heilt sich nichts selbst?',
+      task: {
+        id: 'b02-s1', kind: 'diagnose', bossOnly: true, concepts: ['rs.selfheal', 'pod.basics', 'deploy.create'],
+        prompt: 'Untersuche den Cluster. Probiere z. B. `kubectl get pods`, `kubectl get deployments`, `kubectl get replicasets`, `kubectl describe pod shop`. Sammle mindestens zwei Befunde und stelle die Diagnose.',
+        scenario: 'Der Pod `shop` ist verschwunden, nachdem sein Container abgestürzt war und der Node neu gestartet wurde. Niemand hat ihn neu erzeugt.',
+        needClues: 2,
+        commands: [
+          { label: 'kubectl get pods', re: '^kubectl get pods?$', out: 'No resources found in default namespace.' },
+          { label: 'kubectl get deployments', re: '^kubectl get (deployments?|deploy)$', out: 'No resources found in default namespace.', clue: true },
+          { label: 'kubectl get replicasets', re: '^kubectl get (replicasets?|rs)$', out: 'No resources found in default namespace.', clue: true },
+          { label: 'kubectl describe pod shop', re: '^kubectl describe pods? shop$', out: 'Error from server (NotFound): pods "shop" not found' },
+          { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME           STATUS   ROLES           AGE\nminikube       Ready    control-plane   5d\nminikube-m02   Ready    <none>          5d' },
+          { label: 'history | grep shop', re: '^history \\| grep shop$', out: '  412  kubectl run shop --image=shop:v1', clue: true },
+        ],
+        question: 'Was ist die Ursache?',
+        options: [
+          { text: 'Der Pod wurde direkt mit `kubectl run` angelegt. Es gibt weder Deployment noch ReplicaSet, das ihn ersetzt – ein einzelner Pod heilt sich nicht selbst.', why: '' },
+          { text: 'Der Scheduler ist ausgefallen und platziert keine Pods mehr.', why: 'Der Scheduler platziert nur Pods, die es als Objekte gibt. Hier gibt es gar kein Pod-Objekt mehr – und keinen Controller, der eines anlegt.' },
+          { text: 'Beide Nodes sind NotReady.', why: 'Beide Nodes sind Ready.' },
+          { text: 'etcd hat das Deployment gelöscht.', why: 'Es gab nie ein Deployment (`kubectl get deployments` ist leer).' },
+        ],
+        correct: 0, hint: 'Wer legt einen fehlenden Pod neu an? Gibt es überhaupt so einen Controller?', explain: 'Einzelne Pods haben keinen Besitzer. Erst ein ReplicaSet (meist über ein Deployment) vergleicht Soll und Ist und erzeugt Ersatz.',
+      },
+    },
+    {
+      title: 'Phase 2 · Das verfluchte Manifest',
+      story: 'Die Hydra hat das Deployment-Manifest der Anwendung manipuliert. Es wird abgelehnt – finde alle drei Manipulationen.',
+      task: {
+        id: 'b02-s2', kind: 'yaml', bossOnly: true, concepts: ['dep.yaml', 'rs.selector', 'rs.vs-rc'],
+        prompt: 'Markiere die drei fehlerhaften Zeilen und wähle jeweils die korrekte Version.',
+        code: 'apiVersion: v1\nkind: Deployment\nmetadata:\n  name: shop\nspec:\n  replica: 3\n  selector:\n    matchLabels:\n      app: shop\n  template:\n    metadata:\n      labels:\n        app: store\n    spec:\n      containers:\n      - name: shop\n        image: shop:v2',
+        bugs: [
+          { line: 1, why: 'Deployments gehören zur API-Gruppe `apps`: `apps/v1`.', fixes: ['apiVersion: v1', 'apiVersion: apps/v1', 'apiVersion: apps/v2'], fix: 1 },
+          { line: 6, why: 'Das Feld heißt `replicas` (Plural). Ein unbekanntes Feld lehnt die API ab.', fixes: ['  replica: 3', '  replicas: 3', '  Replicas: 3'], fix: 1 },
+          { line: 13, why: 'Die Template-Labels müssen den Selektor (`app: shop`) erfüllen – hier steht `store`.', fixes: ['        app: store', '        app: shop', '        name: shop'], fix: 1 },
+        ],
+        hint: 'Prüfe Kopfzeilen, Feldnamen unter `spec` und den Abgleich Selektor ↔ Template-Labels.',
+        explain: '`apps/v1`, `replicas` und passende Labels: Dann akzeptiert die API das Deployment und legt ReplicaSet und Pods an.',
+      },
+    },
+    {
+      title: 'Phase 3 · Frische Schablone',
+      story: 'Das manipulierte Manifest ist unbrauchbar. Du brauchst eine saubere Vorlage für `shop` – schnell, ohne den Cluster anzufassen.',
+      task: {
+        id: 'b02-s3', kind: 'terminal', bossOnly: true, concepts: ['cli.dryrun', 'cli.manifest-flow', 'dep.yaml'],
+        prompt: 'Erzeuge die YAML-Vorlage für ein Deployment `shop` (Image `shop:v2`) mit **5 Replikas** und schreibe sie in die Datei `shop.yaml` – ohne das Deployment anzulegen.',
+        accept: ['^kubectl create deployment(?=.* --image[= ]shop:v2\\b)(?=.* --replicas[= ]5\\b)(?=.* --dry-run=client\\b)(?=.* (-o|--output)[= ]yaml\\b)(?=.* shop\\b).* ?> ?shop\\.yaml$'],
+        example: 'kubectl create deployment shop --image=shop:v2 --replicas=5 --dry-run=client -o yaml > shop.yaml',
+        output: '(Die Vorlage wurde in shop.yaml geschrieben)',
+        near: [
+          { re: '^kubectl create deployment(?!.*dry-run)', msg: 'Ohne `--dry-run=client` würde das Deployment sofort angelegt – du willst nur die Vorlage.' },
+          { re: '^kubectl create deployment(?!.*>)', msg: 'Ohne Umleitung (`> shop.yaml`) landet das YAML nur auf dem Bildschirm.' },
+          { re: '^kubectl create deployment(?!.*--replicas)', msg: 'Es fehlt `--replicas=5` (ab Kubernetes 1.19).' },
+        ],
+        hint: 'Image, Replikas, Simulation + YAML-Ausgabe und Umleitung in die Datei.',
+        explain: 'Generieren statt abtippen: `--dry-run=client -o yaml > datei.yaml`. Danach prüfen und mit `kubectl create -f` oder `apply -f` anlegen.',
+      },
+    },
+    {
+      title: 'Phase 4 · Update unter Beschuss',
+      story: 'Die Hydra greift an, während du ausrollst. Erledige drei Dinge im Labor: neues Image, mehr Replikas, und einen verdächtigen Pod für die Analyse sichern – ohne Kapazität zu verlieren.',
+      task: {
+        id: 'b02-s4', kind: 'lab', bossOnly: true, concepts: ['dep.rollout', 'rs.selector', 'rs.selfheal', 'rs.scale'],
+        prompt: 'Das Deployment `shop` läuft mit `nginx:1.16` (3 Replikas). 1) Rolle `nginx:1.17` aus (`kubectl set image deployment/shop nginx=nginx:1.17`). 2) Skaliere auf 4 Replikas. 3) Stelle einen Pod zur Analyse frei (`kubectl label pod NAME app=debug --overwrite`).',
+        seed: { deployments: [{ name: 'shop', image: 'nginx:1.16', replicas: 3 }] },
+        goals: [
+          { text: '`shop` nutzt `nginx:1.17` und hat 4 laufende Replikas', goal: { t: 'deploy', name: 'shop', image: 'nginx:1.17', replicas: 4 } },
+          { text: 'Altes und neues ReplicaSet existieren (2 ReplicaSets)', goal: { t: 'rsCount', deploy: 'shop', n: 2 } },
+          { text: 'Ein freigestellter Pod (`app=debug`) ohne Besitzer existiert', goal: { t: 'orphans', n: 1 } },
+        ],
+        solution: ['kubectl set image deployment/shop nginx=nginx:1.17', 'kubectl scale deployment shop --replicas=4', 'kubectl get pods', 'kubectl label pod <pod:shop> app=debug --overwrite'],
+        hint: 'Der Container heißt `nginx`. Beim Freistellen brauchst du `--overwrite`.',
+        explain: 'Image-Änderung → neues ReplicaSet (Rolling Update); Skalierung ändert nur die Zahl; ein geändertes Label gibt den Pod frei, das ReplicaSet legt einen Ersatz an.',
+      },
+    },
+    {
+      title: 'Phase 5 · Wer ist zuständig?',
+      story: 'Die Hydra verschleiert, welche Schicht für welches Verhalten verantwortlich ist. Ordne zu.',
+      task: {
+        id: 'b02-s5', kind: 'classify', bossOnly: true, concepts: ['pod.shared', 'rs.selector', 'dep.rollout', 'rs.selfheal'],
+        prompt: 'Welche Schicht ist für das Verhalten zuständig?',
+        categories: ['Pod', 'ReplicaSet', 'Deployment'],
+        items: [
+          { text: 'Container erreichen sich über `localhost`', cat: 0, why: 'Gemeinsamer Netzwerk-Namespace eines Pods.' },
+          { text: 'Läuft immer vollständig auf genau einem Node', cat: 0, why: 'Ein Pod wird nie auf mehrere Nodes verteilt.' },
+          { text: 'Erkennt seine Pods an Labels (Selektor) und hält ihre Anzahl', cat: 1, why: 'Selektor + Replikazahl = ReplicaSet.' },
+          { text: 'Legt für gelöschte Pods automatisch Ersatz an', cat: 1, why: 'Der ReplicaSet-Controller gleicht Ist und Soll ab.' },
+          { text: 'Ersetzt Pods schrittweise durch eine neue Image-Version', cat: 2, why: 'Rolling Update – Aufgabe des Deployments.' },
+          { text: 'Hält alte ReplicaSets (0 Replikas) für einen Rollback vor', cat: 2, why: 'Das Deployment verwaltet die ReplicaSet-Historie.' },
+        ],
+        hint: 'Gemeinsame Umgebung · Anzahl halten · Versionen verwalten.',
+        explain: 'Pod = Ausführungs-Einheit; ReplicaSet = Anzahl; Deployment = Versionen und Updates.',
+      },
+    },
+    {
+      title: 'Phase 6 · Der hängende Rollout',
+      story: 'Die Hydra bündelt ihre letzte Kraft: Ein Update ist halb durch und steckt fest. Finde die Ursache, bevor die Anwendung verschwindet.',
+      task: {
+        id: 'b02-s6', kind: 'diagnose', bossOnly: true, concepts: ['dep.rollout', 'dep.layers', 'kubectl.inspect'],
+        prompt: 'Untersuche das hängende Update. Probiere z. B. `kubectl get pods`, `kubectl get replicasets`, `kubectl describe pod shop-6c9f7d8b5c-q2w7e`, `kubectl get deployments`. Sammle mindestens zwei Befunde.',
+        scenario: 'Du hast beim Deployment `shop` das Image auf `nginx:1.77` geändert. `kubectl get deployments` zeigt `READY 3/3`, aber die Anwendung wirkt halb aktualisiert.',
+        needClues: 2,
+        commands: [
+          { label: 'kubectl get deployments', re: '^kubectl get (deployments?|deploy)$', out: 'NAME   READY   UP-TO-DATE   AVAILABLE   AGE\nshop   3/3     1            3           12m' },
+          { label: 'kubectl get pods', re: '^kubectl get pods?$', out: 'NAME                    READY   STATUS             RESTARTS   AGE\nshop-6c9f7d8b5c-4k2lm   1/1     Running            0          12m\nshop-6c9f7d8b5c-q2w7e   1/1     Running            0          12m\nshop-6c9f7d8b5c-x8n5r   1/1     Running            0          12m\nshop-84b5f65d9-t7zqh    0/1     ImagePullBackOff   0          3m', clue: true },
+          { label: 'kubectl get replicasets', re: '^kubectl get (replicasets?|rs)$', out: 'NAME               DESIRED   CURRENT   READY   AGE\nshop-6c9f7d8b5c    3         3         3       12m\nshop-84b5f65d9     1         1         0       3m', clue: true },
+          { label: 'kubectl describe pod shop-84b5f65d9-t7zqh', re: '^kubectl describe pods? shop-84b5f65d9-t7zqh$', out: 'Name:         shop-84b5f65d9-t7zqh\nStatus:       Pending\nContainers:\n  nginx:\n    Image:        nginx:1.77\n    State:        Waiting (ImagePullBackOff)\nEvents:\n  Warning  Failed   Failed to pull image "nginx:1.77": manifest unknown\n  Warning  Failed   Error: ErrImagePull\n  Normal   BackOff  Back-off pulling image "nginx:1.77"', clue: true },
+          { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME           STATUS   ROLES           AGE\nminikube       Ready    control-plane   5d\nminikube-m02   Ready    <none>          5d' },
+        ],
+        question: 'Was ist die Ursache – und wie behebst du sie?',
+        options: [
+          { text: 'Das neue Image-Tag `nginx:1.77` existiert nicht: Der neue Pod kann es nicht laden, der Rollout stockt. Die alten Pods des alten ReplicaSets laufen weiter. Behebung: korrektes Tag setzen oder zurückrollen.', why: '' },
+          { text: 'Der Scheduler hat den neuen Pod keinem Node zugewiesen.', why: 'Der Pod hat einen Node (Container-Status ImagePullBackOff). Das Problem tritt nach dem Scheduling auf.' },
+          { text: 'Das alte ReplicaSet ist defekt und muss gelöscht werden.', why: 'Das alte ReplicaSet funktioniert und hält die Anwendung am Leben – nicht löschen.' },
+          { text: 'Die Replikazahl des Deployments ist zu niedrig.', why: 'Die Zahl ist korrekt (3); das Problem ist das Image.' },
+        ],
+        correct: 0, hint: 'Vergleiche die beiden ReplicaSets und lies die Events des neuen Pods.', explain: 'Zwei ReplicaSets: das alte hält 3 gesunde Pods, das neue startet wegen eines nicht vorhandenen Image-Tags nicht. Das Rolling Update schützt dich: Es nimmt die alten Pods erst weg, wenn die neuen bereit sind.',
+      },
+    },
+  ],
+  victory: 'Die Hydra zerfällt in lose Pods, die sich geordnet unter ihre ReplicaSets einreihen. Die Fließbänder laufen: Deployment, ReplicaSet und Pod arbeiten wieder Hand in Hand, und das System schreibt ruhig „3/3 – bereit“. Aus der Ferne dringt ein neues Signal: Die Anwendungen laufen – aber niemand kann sie erreichen. Sektor 03 wartet.',
+  reward: { xp: 400, credits: 170, item: 'Foundry-Schlüsselkarte' },
+}

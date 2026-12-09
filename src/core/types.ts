@@ -21,11 +21,13 @@ export type TheoryBlock =
   | { t: 'text'; md: string }
   | { t: 'callout'; kind: 'why' | 'internal' | 'pitfall' | 'best' | 'source' | 'debug'; title?: string; md: string }
   | { t: 'code'; lang: 'yaml' | 'bash' | 'text'; code: string; caption?: string }
-  | { t: 'diagram'; id: DiagramId; caption?: string }
+  | { t: 'diagram'; id: DiagramId; caption?: string; variant?: string }
   | { t: 'compare'; head: string[]; rows: string[][]; caption?: string }
   | { t: 'steps'; title?: string; steps: { title: string; md: string }[] }
 
-export type DiagramId = 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
+export type DiagramId =
+  | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab'
 
 export interface TheoryPage {
   title: string
@@ -80,7 +82,30 @@ export interface ScheduleTask extends TaskBase {
   pod: { name: string; cpu: number; mem: number }
   nodes: { name: string; cpu: number; mem: number; note?: string }[]
 }
-export type Task = ChoiceTask | MultiTask | OrderTask | ClassifyTask | TerminalTask | YamlTask | FillTask | FlowTask | DiagnoseTask | ScheduleTask
+/** Deklarative Ziele für Labor-Aufgaben (gegen den simulierten Cluster geprüft) */
+export type LabGoal =
+  | { t: 'deploy'; name: string; image?: string; replicas?: number }
+  | { t: 'noDeploy'; name: string }
+  | { t: 'pods'; label: [string, string]; n: number }         // laufende Pods mit Label
+  | { t: 'noPod'; name: string }                               // Pod mit exaktem Namen existiert nicht
+  | { t: 'deleted'; n: number }                                // mindestens n Pods wurden gelöscht
+  | { t: 'peak'; deploy: string; n: number }                   // Deployment hatte zeitweise >= n Replikate
+  | { t: 'orphans'; n: number }                                // Pods ohne Besitzer (kein ReplicaSet)
+  | { t: 'rsCount'; deploy: string; n: number }                // Anzahl ReplicaSets eines Deployments
+  | { t: 'ran'; re: string }                                   // Befehl (Regex) wurde ausgeführt
+export interface LabSeed {
+  deployments?: { name: string; image: string; replicas: number }[]
+  barePods?: { name: string; image: string; labels?: Record<string, string> }[]
+  files?: Record<string, { text: string; kind: 'Deployment'; name: string; image: string; replicas: number }>
+}
+export interface LabTask extends TaskBase {
+  kind: 'lab'
+  seed: LabSeed
+  goals: { text: string; goal: LabGoal }[]
+  /** Musterlösung; `<pod:NAME>` wird zur Laufzeit durch einen Pod-Namen des Deployments NAME ersetzt */
+  solution: string[]
+}
+export type Task = LabTask | ChoiceTask | MultiTask | OrderTask | ClassifyTask | TerminalTask | YamlTask | FillTask | FlowTask | DiagnoseTask | ScheduleTask
 
 export interface Mission {
   id: string

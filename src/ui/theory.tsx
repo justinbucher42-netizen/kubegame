@@ -34,7 +34,7 @@ export function Block({ b }: { b: TheoryBlock }) {
         </div>
       ) }
     case 'code': return <Code code={b.code} lang={b.lang} caption={b.caption} />
-    case 'diagram': return <div className="my-4"><Diagram id={b.id} />{b.caption && <div className="text-xs text-faint mt-1.5">{b.caption}</div>}</div>
+    case 'diagram': return <div className="my-4"><Diagram id={b.id} variant={b.variant} />{b.caption && <div className="text-xs text-faint mt-1.5">{b.caption}</div>}</div>
     case 'compare': return (
       <div className="my-4 overflow-x-auto panel">
         <table className="w-full text-sm"><thead><tr>{b.head.map(h => <th key={h} className="label text-left px-4 py-2.5 border-b border-line">{h}</th>)}</tr></thead>

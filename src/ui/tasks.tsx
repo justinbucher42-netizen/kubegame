@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowDown, ArrowUp, CheckCircle2, Lightbulb, XCircle, Eye, ChevronRight } from 'lucide-react'
-import type { ChoiceTask, ClassifyTask, DiagnoseTask, FillTask, FlowTask, MultiTask, OrderTask, ScheduleTask, Task, TerminalTask, YamlTask } from '../core/types'
+import type { LabTask, ChoiceTask, ClassifyTask, DiagnoseTask, FillTask, FlowTask, MultiTask, OrderTask, ScheduleTask, Task, TerminalTask, YamlTask } from '../core/types'
 import { shuffle, normCmd } from '../core/util'
 import type { Grade } from '../core/srs'
 import { sfx } from '../core/sound'
 import { useGame } from '../core/store'
 import { Md } from './common'
 import ClusterDiagram, { COMP } from '../sims/ClusterDiagram'
+import { newSim, run as simRun, checkGoal, expandSolution, type SimState } from '../core/kubesim'
 
 export interface TaskResult { grade: Grade; attempts: number; hinted: boolean }
 export interface Api {
@@ -15,11 +16,12 @@ export interface Api {
   fail: (given: string, msg: ReactNode) => void
   locked: boolean
   attempts: number
+  reveal: () => void
 }
 
 const KIND_LABEL: Record<Task['kind'], string> = {
   choice: 'Entscheidung', multi: 'Mehrfachauswahl', order: 'Ablauf rekonstruieren', classify: 'Zuordnen', terminal: 'Terminal', yaml: 'YAML-Analyse',
-  fill: 'Vervollständigen', flow: 'Request-Simulation', diagnose: 'Diagnose', schedule: 'Scheduling-Simulation',
+  fill: 'Vervollständigen', flow: 'Request-Simulation', diagnose: 'Diagnose', schedule: 'Scheduling-Simulation', lab: 'kubectl-Labor',
 }
 
 export function solutionText(t: Task): string {
@@ -34,6 +36,7 @@ export function solutionText(t: Task): string {
     case 'flow': return t.steps.map((s, i) => `${i + 1}. ${COMP[s.actor].name}`).join('\n')
     case 'diagnose': return t.options[t.correct].text
     case 'schedule': return 'Siehe Erklärung.'
+    case 'lab': return expandSolution(t.seed, t.solution).join('\n')
   }
 }
 
@@ -48,7 +51,7 @@ export default function TaskRunner({ task, onResolved, context, onWrongAttempt, 
   const done = status !== 'open'
 
   const api: Api = {
-    attempts, locked: done,
+    attempts, locked: done, reveal: () => setStatus('revealed'),
     ok: () => { sfx.ok(); setStatus('solved'); setFb({ ok: true, msg: attempts === 0 && !hinted ? 'Richtig – im ersten Versuch!' : 'Richtig.' }) },
     fail: (given, msg) => {
       sfx.bad(); const n = attempts + 1; setAttempts(n); setFb({ ok: false, msg })
@@ -116,6 +119,7 @@ function Body({ task, api }: { task: Task; api: Api }) {
     case 'flow': return <FlowBody t={task} api={api} />
     case 'diagnose': return <DiagnoseBody t={task} api={api} />
     case 'schedule': return <ScheduleBody t={task} api={api} />
+    case 'lab': return <LabBody t={task} api={api} />
   }
 }
 
@@ -441,6 +445,35 @@ function ScheduleBody({ t, api }: { t: ScheduleTask; api: Api }) {
       {!api.locked && (phase === 1
         ? <button className="btn btn-primary mt-3" onClick={checkFilter}>Filter prüfen</button>
         : <button className="btn btn-primary mt-3" disabled={!pick} onClick={choose}>Node wählen</button>)}
+    </div>
+  )
+}
+
+// ---------- Labor (simulierter Cluster) ----------
+function LabBody({ t, api }: { t: LabTask; api: Api }) {
+  const sim = useRef<SimState>(newSim(t.seed))
+  const [lines, setLines] = useState<{ kind: 'in' | 'out' | 'err'; text: string }[]>([{ kind: 'out', text: 'Simulierter Cluster (minikube, 2 Nodes). Alle Befehle wirken nur hier.' }])
+  const [tick, setTick] = useState(0)
+  const [ok, setOk] = useState<boolean[]>(t.goals.map(() => false))
+  const cmd = (raw: string) => {
+    const r = simRun(sim.current, raw)
+    setLines(l => [...l, { kind: 'in', text: raw }, { kind: r.err ? 'err' : 'out', text: r.out }])
+    setOk(t.goals.map(g => checkGoal(sim.current, g.goal))); setTick(x => x + 1)
+  }
+  const allOk = ok.every(Boolean)
+  const pods = sim.current.pods
+  return (
+    <div>
+      <ul className="mb-3 space-y-1 text-sm" aria-label="Ziele">
+        {t.goals.map((g, i) => <li key={i} className={`flex gap-2 items-start ${ok[i] ? 'text-ok' : 'text-dim'}`}><span aria-hidden>{ok[i] ? '☑' : '☐'}</span><span><Md text={g.text} /></span></li>)}
+      </ul>
+      <Terminal lines={lines} onCommand={cmd} disabled={api.locked} placeholder="kubectl … eingeben" />
+      <div className="mt-2 flex flex-wrap gap-1.5 items-center" data-tick={tick}>
+        <span className="label mr-1">Pods live:</span>
+        {pods.length === 0 && <span className="text-xs text-faint">keine</span>}
+        {pods.map(p => <span key={p.name} title={`${p.node} · ${Object.entries(p.labels).map(([k, v]) => `${k}=${v}`).join(',')}`} className={`mono text-[10.5px] px-1.5 py-0.5 rounded border ${p.owner ? 'border-accent/40 text-accent' : 'border-warn/50 text-warn'}`}>{p.name}{p.owner ? '' : ' ⚠ ohne Besitzer'}</span>)}
+      </div>
+      {!api.locked && <div className="mt-3 flex items-center gap-3"><button className="btn btn-primary" disabled={!allOk} onClick={() => api.ok('lab')}>Ziele abgeben</button>{!allOk && <span className="text-xs text-faint">Erfülle alle Ziele ({ok.filter(Boolean).length}/{ok.length}).</span>}<button className="btn btn-ghost ml-auto" onClick={api.reveal}><Eye size={15} />Ich komme nicht weiter – Lösung zeigen</button></div>}
     </div>
   )
 }
