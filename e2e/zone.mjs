@@ -11,7 +11,7 @@ const zid = n => 'z' + String(n).padStart(2, '0')
 const shots = process.env.SHOTS
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 1 })
-const probe = await ctx.newPage(); await probe.goto(BASE); const { missions, bosses } = await loadContent(probe); await probe.close()
+const pctx = await browser.newContext(); const probe = await pctx.newPage(); await probe.goto(BASE); const { missions, bosses } = await loadContent(probe); await pctx.close()
 const mz = n => missions.filter(m => m.zoneId === zid(n)).sort((a, b) => a.order - b.order)
 const now = Date.now()
 if (!full) {
