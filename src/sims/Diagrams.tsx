@@ -7,6 +7,7 @@ import { Md } from '../ui/common'
 import { SvcSim, NsDns } from './Network'
 import { ApplyMerge, KubeadmFlow } from './Declarative'
 import { SchedSim } from './Scheduling'
+import { ResourceSim, NodeAgents, SchedPipeline } from './Resources'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -189,6 +190,9 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'apply-merge': return <ApplyMerge />
     case 'kubeadm-flow': return <KubeadmFlow />
     case 'sched-sim': return <SchedSim variant={variant} />
+    case 'res-sim': return <ResourceSim />
+    case 'static-pods': return <NodeAgents variant={variant} />
+    case 'sched-pipeline': return <SchedPipeline />
     case 'pod-anatomy': return <PodAnatomy />
     case 'kubectl-lab': return <KubectlLab variant={variant} />
   }

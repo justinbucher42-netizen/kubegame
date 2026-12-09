@@ -5,12 +5,13 @@ import { z02Missions, z02Boss } from './z02'
 import { z03Missions, z03Boss } from './z03'
 import { z04Missions, z04Boss } from './z04'
 import { z05Missions, z05Boss } from './z05'
+import { z06Missions } from './z06'
 
 /**
  * Neue Kapitel hinzufügen: Datei content/zNN/ anlegen (Missionen + Boss) und hier eintragen.
  * Alles Weitere (Karte, Freischaltung, SRS, Review, Skilltree) ist datengetrieben.
  */
-export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions, ...z04Missions, ...z05Missions]
+export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions, ...z04Missions, ...z05Missions, ...z06Missions]
 export const BOSSES: Boss[] = [z01Boss, z02Boss, z03Boss, z04Boss, z05Boss]
 
 export { ZONES, SOURCE_PAGES }

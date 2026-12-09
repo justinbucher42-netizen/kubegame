@@ -378,6 +378,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
     const lr: SLimitRange = { name, ns: ons, def: cv(lim.default), defReq: cv(lim.defaultRequest), max: cv(lim.max), min: cv(lim.min) }
     const ex = st.limitRanges.find(l => l.name === name && l.ns === ons); const e = exists(!!ex, 'limitranges'); if (e) return e
     if (ex) Object.assign(ex, lr); else st.limitRanges.push(lr)
+    reconcile(st)
     return { out: `limitrange/${name} ${ex ? 'configured' : 'created'}` }
   }
   if (kind === 'ResourceQuota') {
@@ -389,6 +390,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   }
   if (kind === 'DaemonSet') {
     for (const k of Object.keys(doc)) if (!TOP_OK.includes(k)) return bad(k)
+    for (const k of Object.keys(spec)) if (!['selector', 'template', 'updateStrategy', 'minReadySeconds', 'revisionHistoryLimit'].includes(k)) return bad('spec.' + k)
     const tmpl = asMap(spec.template as never); const tspec = asMap(tmpl.spec as never)
     const strict = strictCheck('DaemonSet', {}, tspec, verb, fname); if (strict) return { out: strict, err: true }
     const tlabels = Object.fromEntries(Object.entries(asMap(asMap(tmpl.metadata as never).labels as never)).map(([k, v]) => [k, String(v)]))
