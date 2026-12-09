@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
-  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim'
 
 export interface TheoryPage {
   title: string
@@ -96,6 +96,13 @@ export type LabGoal =
   | { t: 'svc'; name: string; type?: string; port?: number; targetPort?: number; nodePort?: number; ns?: string }
   | { t: 'noSvc'; name: string; ns?: string }
   | { t: 'annotated'; name: string; has: boolean; ns?: string }  // last-applied-configuration vorhanden?
+  | { t: 'podOn'; pod: string; node: string; ns?: string }       // Pod (Name oder Namenspräfix) läuft auf Node
+  | { t: 'podPending'; pod: string; ns?: string }                // Pod (Name/Präfix) ist Pending
+  | { t: 'spread'; label: [string, string]; nodes: string[]; n: number; ns?: string }  // mind. n laufende Pods mit Label, alle nur auf den genannten Nodes
+  | { t: 'noPodOn'; node: string; label?: [string, string] }
+  | { t: 'podLabel'; pod: string; key: string; value: string | null; ns?: string }  // Label eines Pods (null: darf nicht existieren)     // kein (Label-)Pod auf Node
+  | { t: 'nodeLabel'; node: string; key: string; value: string | null }  // null: Label darf nicht existieren
+  | { t: 'nodeTaint'; node: string; key: string; has: boolean; effect?: string }
   | { t: 'endpoints'; svc: string; n: number; ns?: string }    // Anzahl Backend-Pods eines Service
   | { t: 'ns'; name: string }                                  // Namespace existiert
   | { t: 'noNs'; name: string }
@@ -110,7 +117,11 @@ export interface LabSeed {
   services?: { name: string; ns?: string; type?: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort?: number; nodePort?: number; selector: Record<string, string> }[]
   quotas?: { name: string; ns: string; pods: number }[]
   ctxNs?: string
-  files?: Record<string, { text: string; kind: 'Deployment'; name?: string; image?: string; replicas?: number }>
+  files?: Record<string, { text: string; kind: 'Deployment' | 'Pod' | 'Binding'; name?: string; image?: string; replicas?: number }>
+  /** eigene Nodes (ersetzt die Standardnodes); taints im Format `key=value:Effect` */
+  nodes?: { name: string; role?: 'control-plane' | 'worker'; labels?: Record<string, string>; taints?: string[] }[]
+  /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
+  noScheduler?: boolean
 }
 export interface LabTask extends TaskBase {
   kind: 'lab'

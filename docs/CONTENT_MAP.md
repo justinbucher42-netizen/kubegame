@@ -53,12 +53,12 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [2.1](https://smcgown.com/blog/kubernetes/2-1-manual-scheduling/) | Manuelles Scheduling | Grundlagen | ●●○○○ | nodeName und Binding-Objekt | nodeName, Binding | 1.6 |
-| ⬜ | [2.2](https://smcgown.com/blog/kubernetes/2-2-labels-and-selectors/) | Labels & Selectors | Grundlagen | ●○○○○ | Gruppieren und Auswählen von Objekten | labels, selectors, annotations | 1.9 |
-| ⬜ | [2.3](https://smcgown.com/blog/kubernetes/2-3-taints-and-tolerations/) | Taints & Tolerations | Fortgeschritten | ●●●○○ | Knoten stoßen Pods ab; Tolerations erlauben Platzierung | taint, toleration, NoSchedule, PreferNoSchedule, NoExecute | 2.1 |
-| ⬜ | [2.4](https://smcgown.com/blog/kubernetes/2-4-node-selectors/) | Node Selectors | Grundlagen | ●●○○○ | Pods mittels Node-Labels auf Knoten festlegen | nodeSelector, Node-Labels | 2.2 |
-| ⬜ | [2.5](https://smcgown.com/blog/kubernetes/2-5-node-affinity/) | Node Affinity | Fortgeschritten | ●●●○○ | Ausdrucksstärkere Platzierungsregeln | nodeAffinity, required/preferred, operators | 2.4 |
-| ⬜ | [2.6](https://smcgown.com/blog/kubernetes/2-6-taints-and-tolerations-vs-node-affinity/) | Taints vs. Node Affinity | Fortgeschritten | ●●●○○ | Beides kombinieren für dedizierte Knoten | Kombination Taints+Affinity | 2.3, 2.5 |
+| ✅ | [2.1](https://smcgown.com/blog/kubernetes/2-1-manual-scheduling/) | Manuelles Scheduling | Grundlagen | ●●○○○ | nodeName und Binding-Objekt | nodeName, Binding | 1.6 |
+| ✅ | [2.2](https://smcgown.com/blog/kubernetes/2-2-labels-and-selectors/) | Labels & Selectors | Grundlagen | ●○○○○ | Gruppieren und Auswählen von Objekten | labels, selectors, annotations | 1.9 |
+| ✅ | [2.3](https://smcgown.com/blog/kubernetes/2-3-taints-and-tolerations/) | Taints & Tolerations | Fortgeschritten | ●●●○○ | Knoten stoßen Pods ab; Tolerations erlauben Platzierung | taint, toleration, NoSchedule, PreferNoSchedule, NoExecute | 2.1 |
+| ✅ | [2.4](https://smcgown.com/blog/kubernetes/2-4-node-selectors/) | Node Selectors | Grundlagen | ●●○○○ | Pods mittels Node-Labels auf Knoten festlegen | nodeSelector, Node-Labels | 2.2 |
+| ✅ | [2.5](https://smcgown.com/blog/kubernetes/2-5-node-affinity/) | Node Affinity | Fortgeschritten | ●●●○○ | Ausdrucksstärkere Platzierungsregeln | nodeAffinity, required/preferred, operators | 2.4 |
+| ✅ | [2.6](https://smcgown.com/blog/kubernetes/2-6-taints-and-tolerations-vs-node-affinity/) | Taints vs. Node Affinity | Fortgeschritten | ●●●○○ | Beides kombinieren für dedizierte Knoten | Kombination Taints+Affinity | 2.3, 2.5 |
 
 ## Sektor 6 · Scheduling II – Ressourcen, DaemonSets, Scheduler
 
