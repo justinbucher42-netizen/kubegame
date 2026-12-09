@@ -72,8 +72,15 @@ export interface Toleration { key?: string; operator?: 'Equal' | 'Exists'; value
 export interface Expr { key: string; op: 'In' | 'NotIn' | 'Exists' | 'DoesNotExist' | 'Gt' | 'Lt'; values: string[] }
 /** CPU in Millicores, Speicher in Bytes */
 export interface Res { cpu: number; mem: number }
+/** Umgebungsvariable eines Containers: fester Wert oder Verweis auf ConfigMap/Secret (`valueFrom`) */
+export interface EnvSpec { name: string; value?: string; ref?: { kind: 'configMap' | 'secret'; name: string; key: string; optional?: boolean } }
+export interface EnvFromSpec { kind: 'configMap' | 'secret'; name: string; prefix?: string; optional?: boolean }
+/** Volume mit ConfigMap/Secret, eingehängt in den ersten Container */
+export interface MountSpec { vol: string; path: string; kind: 'configMap' | 'secret'; src: string; optional?: boolean; subPath?: string; items?: { key: string; path: string }[] }
 export interface PodSpec {
   nodeName?: string
+  /** env/envFrom/Mounts des ersten Containers sowie restartPolicy des Pods */
+  env?: EnvSpec[]; envFrom?: EnvFromSpec[]; mounts?: MountSpec[]; restartPolicy?: string
   /** Summe der Requests aller Container (fehlen Requests, aber Limits sind gesetzt, gelten die Limits als Requests – wie im API-Server) */
   req?: Res
   lim?: { cpu?: number; mem?: number }
@@ -134,6 +141,28 @@ export function specFromYaml(spec: YMap): PodSpec {
   const pc = str(spec.priorityClassName); if (pc) out.priorityClassName = pc
   const cs = asList(spec.containers).map(c => asMap(c))
   if (cs[0]) { const cmd = asList(cs[0].command).map(x => String(x)); if (cmd.length) out.command = cmd; const ar = asList(cs[0].args).map(x => String(x)); if (ar.length) out.args = ar }
+  if (cs[0]) {
+    const env = asList(cs[0].env).map((e): EnvSpec => {
+      const m = asMap(e); const name = str(m.name) ?? ''; const vf = asMap(m.valueFrom); const cm = asMap(vf.configMapKeyRef); const sk = asMap(vf.secretKeyRef)
+      if (Object.keys(cm).length) return { name, ref: { kind: 'configMap', name: str(cm.name) ?? '', key: str(cm.key) ?? '', optional: cm.optional === true } }
+      if (Object.keys(sk).length) return { name, ref: { kind: 'secret', name: str(sk.name) ?? '', key: str(sk.key) ?? '', optional: sk.optional === true } }
+      return { name, value: str(m.value) ?? '' }
+    })
+    if (env.length) out.env = env
+    const ef = asList(cs[0].envFrom).map((e): EnvFromSpec => { const m = asMap(e); const c = asMap(m.configMapRef); const k = asMap(m.secretRef); const isCm = Object.keys(c).length > 0; const r = isCm ? c : k
+      return { kind: isCm ? 'configMap' : 'secret', name: str(r.name) ?? '', prefix: str(m.prefix), optional: r.optional === true } })
+    if (ef.length) out.envFrom = ef
+    const vols = asList(spec.volumes).map(v => asMap(v))
+    const mounts: MountSpec[] = []
+    for (const vm of asList(cs[0].volumeMounts).map(v => asMap(v))) {
+      const v = vols.find(x => str(x.name) === str(vm.name)); if (!v) continue
+      const c = asMap(v.configMap), k = asMap(v.secret); const isCm = Object.keys(c).length > 0; const r = isCm ? c : k
+      if (!Object.keys(r).length) continue
+      mounts.push({ vol: str(v.name) ?? '', path: (str(vm.mountPath) ?? '').replace(/\/$/, ''), kind: isCm ? 'configMap' : 'secret', src: str(isCm ? c.name : k.secretName) ?? '', optional: r.optional === true, subPath: str(vm.subPath), items: asList(r.items).map(i => ({ key: str(asMap(i).key) ?? '', path: str(asMap(i).path) ?? '' })) })
+    }
+    if (mounts.length) out.mounts = mounts
+  }
+  const rp = str(spec.restartPolicy); if (rp) out.restartPolicy = rp
   if (cs.length) out.cnames = cs.map(c => ({ name: str(c.name) ?? '', image: str(c.image) ?? '' }))
   let rc = 0, rm = 0, lc: number | undefined, lm: number | undefined, withRes = 0
   for (const c of cs) {

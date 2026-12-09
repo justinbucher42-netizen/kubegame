@@ -117,8 +117,22 @@ export type LabGoal =
   | { t: 'rollout'; deploy: string; image?: string; rev?: number; revs?: number; done?: boolean; strategy?: 'Recreate' | 'RollingUpdate'; cause?: string; ns?: string }  // Rollout-Zustand eines Deployments
   | { t: 'metrics'; ready: boolean }                           // Metrics API verfügbar (metrics-server bereit)
   | { t: 'exists'; kind: 'priorityclass' | 'limitrange' | 'resourcequota' | 'daemonset'; name: string; ns?: string }
+  | { t: 'cfg'; kind: 'configmap' | 'secret'; name: string; ns?: string; key?: string; value?: string; has?: boolean }  // ConfigMap/Secret vorhanden (optional Schlüssel/Klartextwert); has:false = darf nicht existieren
+  | { t: 'podEnv'; pod: string; key: string; value?: string; ns?: string }    // Umgebungsvariable im laufenden Container (value weggelassen: nur vorhanden)
+  | { t: 'podOut'; pod: string; re: string; ns?: string }                    // Log-Ausgabe des Containers passt auf RegExp
+  | { t: 'podFile'; pod: string; path: string; value?: string; ns?: string } // Datei im Container (z. B. aus ConfigMap-Volume)
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
+/** Beschreibung eines Images für den Container-Laufzeit-Simulator (ENTRYPOINT/CMD und Verhalten der App) */
+export interface ImageDef { entrypoint?: string[]; cmd?: string[]
+  /** Variablen, die die App beim Start ins Log schreibt */ reads?: string[]
+  /** Pflicht-Variablen: fehlt eine, beendet sich die App mit Fehlercode 1 */ needs?: string[]
+  /** dauerhaft laufender Server (statt kurzlebigem Programm) */ server?: boolean }
 export interface LabSeed {
+  /** ConfigMaps (`data` als Klartext) und Secrets (`data` als Klartext, der Simulator kodiert sie nach base64) */
+  configMaps?: { name: string; ns?: string; data: Record<string, string> }[]
+  secrets?: { name: string; ns?: string; type?: string; data: Record<string, string> }[]
+  /** zusätzliche/überschriebene Images (Schlüssel: Image-Name ohne Registry/Tag) */
+  images?: Record<string, ImageDef>
   namespaces?: string[]
   deployments?: { name: string; image: string; replicas: number; ns?: string; labels?: Record<string, string>
     /** frühere Revisionen (älteste zuerst) mit optionaler change-cause; `image` ist die aktuelle */

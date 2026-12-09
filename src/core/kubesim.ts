@@ -3,11 +3,13 @@
  * Bildet das *Verhalten* nach (Deployment → ReplicaSet → Pods, Selbstheilung, Label-Selektion, Services/Endpoints,
  * Namespaces, ResourceQuota), keinen echten Cluster. Unterstützt nur die Befehle, die im Spiel gelehrt werden.
  */
-import type { LabGoal, LabSeed } from './types'
+import type { LabGoal, LabSeed, ImageDef } from './types'
+import { b64enc, b64dec, b64err, nameErr, keyErr, dumpObj, resolveEnv, mountFiles, runContainer, execIn, shell1, DEFAULT_IMAGES, type SCm, type SSecret, type CfgLookup } from './config'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
-export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[]; /** läuft, ist aber nicht bereit (0/1) */ unready?: boolean }
+export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[]; /** läuft, ist aber nicht bereit (0/1) */ unready?: boolean
+  /** Umgebung des laufenden Containers (beim Start eingefroren), Ausgabe des Programms, vom Laufzeit-Simulator gesetzt */ env?: Record<string, string>; rtOut?: string; rtExit?: number; rt?: boolean; frozen?: boolean }
 export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; cpu: number; mem: number; staticPath: string; manifests: Record<string, string> }
 export interface SRs { spec?: PodSpec; name: string; ns: string; deploy: string | null; image: string; replicas: number; selector: Record<string, string>; labels: Record<string, string>; created: number }
 export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number; spec?: PodSpec; /** Last-applied-configuration (nur gesetzt durch apply bzw. create --save-config) */ applied?: { image: string; replicas?: number }
@@ -29,6 +31,7 @@ export interface SimState {
   host?: string
   deletedPods: number; peak: Record<string, number>; history: string[]; curlOk: string[]
   files: NonNullable<LabSeed['files']>
+  cms: SCm[]; secrets: SSecret[]; images: Record<string, ImageDef>
   usage: NonNullable<LabSeed['usage']>; badImages: string[]; strictTls: boolean; logSeed: NonNullable<LabSeed['logs']>
 }
 
@@ -64,6 +67,7 @@ export function newSim(seed: LabSeed = {}): SimState {
     t: 0, seq: 0, curlSeq: 0, ctxNs: seed.ctxNs ?? 'default', namespaces: [...SYS_NS, ...(seed.namespaces ?? [])],
     nodes: seed.nodes ? seed.nodes.map((n, i) => mkNode(n.name, n.role ?? 'worker', i, n.labels, n.taints, n)) : [mkNode('minikube', 'control-plane', 0), mkNode('minikube-m02', 'worker', 1)],
     noScheduler: !!seed.noScheduler,
+    cms: (seed.configMaps ?? []).map(c => ({ name: c.name, ns: c.ns ?? 'default', data: { ...c.data }, created: 0 })), secrets: (seed.secrets ?? []).map(c => ({ name: c.name, ns: c.ns ?? 'default', type: c.type ?? 'Opaque', data: Object.fromEntries(Object.entries(c.data).map(([k, v]) => [k, b64enc(v)])), created: 0 })), images: { ...DEFAULT_IMAGES, ...(seed.images ?? {}) },
     deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: structuredClone(seed.files ?? {}), usage: seed.usage ?? {}, badImages: seed.badImages ?? [], strictTls: !!seed.strictKubeletTls, logSeed: seed.logs ?? {},
   }
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -301,6 +305,42 @@ function applyHealth(st: SimState) {
 const metricsReady = (st: SimState) => st.deploys.some(d => d.name === 'metrics-server' && d.ns === 'kube-system' && podsOfDeploy(st, d).length > 0)
 const deployCounts = (st: SimState, d: SDeploy) => { const name = rsName(d); return { up: podsOfDeploy(st, d).length, updated: st.pods.filter(p => p.ns === d.ns && p.owner === name).length } }
 /** Controller-Schleife: bringt Ist- an Soll-Zustand heran (Deployment-, ReplicaSet-Controller) */
+const cfgLookup = (st: SimState): CfgLookup => ({
+  cm: (ns, n) => st.cms.find(c => c.ns === ns && c.name === n) ?? (n === 'kube-root-ca.crt' && st.namespaces.includes(ns) ? { name: n, ns, data: { 'ca.crt': '-----BEGIN CERTIFICATE-----\nMIIC…(Cluster-CA)…\n-----END CERTIFICATE-----' }, created: 0 } : undefined),
+  secret: (ns, n) => st.secrets.find(c => c.ns === ns && c.name === n),
+})
+const imageDef = (st: SimState, image: string) => st.images[baseName(image)]
+/** Container-Start: löst env/envFrom/Volumes auf (fehlende Referenzen → CreateContainerConfigError bzw. ContainerCreating) und lässt die Mini-Laufzeit Befehl/Args des Images ausführen. */
+function applyConfig(st: SimState) {
+  const L = cfgLookup(st)
+  for (const p of st.pods) {
+    if (p.frozen) continue
+    if (p.rt) { p.status = undefined; p.rt = false }
+    if (p.pending || p.static || p.status || !p.spec) continue
+    const sp = p.spec; const def = imageDef(st, p.image)
+    const hasCfg = !!(sp.env?.length || sp.envFrom?.length || sp.mounts?.length)
+    if (!hasCfg && !def) continue
+    const cname = sp.cnames?.[0]?.name ?? baseName(p.image)
+    const r = resolveEnv(p.ns, p.name, sp.envFrom, sp.env, sp.mounts, L)
+    if (r.missing) {
+      p.status = r.missing.mount ? 'ContainerCreating' : 'CreateContainerConfigError'; p.rt = true; p.env = undefined; p.rtOut = undefined
+      emit(st, 'Warning', r.missing.mount ? 'FailedMount' : 'Failed', `pod/${p.name}`, 'kubelet', r.missing.msg, true)
+      continue
+    }
+    p.env = r.env
+    if (!def) { p.frozen = true; continue }
+    const res = runContainer(def, sp.command, sp.args, r.env, mountFiles(p.ns, sp.mounts, L), cname)
+    p.rtOut = res.out.join('\n'); p.rtExit = res.exit
+    if (res.startErr) { p.status = 'RunContainerError'; p.rt = true; emit(st, 'Warning', 'Failed', `pod/${p.name}`, 'kubelet', `Error: failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: ${res.startErr}`, true); continue }
+    if (res.forever) { p.frozen = true; continue }
+    const pol = sp.restartPolicy ?? 'Always'
+    if (res.exit !== 0) {
+      if (pol === 'Never') { p.status = 'Error'; p.frozen = true } else { p.status = 'CrashLoopBackOff'; p.restarts = Math.max(p.restarts, 3); emit(st, 'Warning', 'BackOff', `pod/${p.name}`, 'kubelet', `Back-off restarting failed container ${cname} in pod ${p.name}`, true) }
+    } else if (pol === 'Never' || pol === 'OnFailure') { p.status = 'Completed'; p.frozen = true }
+    else { p.status = 'CrashLoopBackOff'; p.restarts = Math.max(p.restarts, 3); emit(st, 'Warning', 'BackOff', `pod/${p.name}`, 'kubelet', `Back-off restarting failed container ${cname} in pod ${p.name}`, true) }
+    p.rt = true
+  }
+}
 export function reconcile(st: SimState) {
   for (const d of st.deploys) {
     const name = rsName(d)
@@ -332,6 +372,7 @@ export function reconcile(st: SimState) {
   reconcileDs(st); reconcileStatic(st)
   retryPending(st)
   applyHealth(st)
+  applyConfig(st)
 }
 
 function legacyLogs(st: SimState, p: SPod, ns: string): string {
@@ -352,6 +393,7 @@ function logText(st: SimState, p: SPod, c: { name: string; image: string }, ns: 
   if (byImage) return st.logSeed[byImage]
   if (keys.length) return st.logSeed[keys[0]]
   if (previous && st.logSeed[p.name + suf] === undefined) { /* fällt durch */ }
+  if (p.rtOut !== undefined) return p.rtOut
   if (p.status === 'CrashLoopBackOff' && !p.logs) return `Error: failed to start application: configuration "${baseName(p.image)}.conf" not found\n(exit code 1)`
   if (p.unready && p.name.startsWith('metrics-server')) return 'E1209 10:02:11.482016       1 scraper.go:140] "Failed to scrape node" err="Get \\"https://192.168.49.2:10250/metrics/resource\\": tls: failed to verify certificate: x509: cannot validate certificate for 192.168.49.2 because it doesn\'t contain any IP SANs" node="minikube"'
   const g = IMG_LOGS[baseName(c.image)] ?? IMG_LOGS[c.name]; if (g && !p.logs) return g.join('\n')
@@ -398,7 +440,7 @@ const flagVal = (args: string[], name: string) => {
 }
 const kindOf = (s: string) => { const k = (s ?? '').replace(/\/.*$/, ''); return k.length <= 3 ? k : k.replace(/s$/, '') }
 
-export interface Result { out: string; err?: boolean }
+export interface Result { out: string; err?: boolean; /** `echo` ohne -n: hängt beim Weiterreichen per Pipe einen Zeilenumbruch an */ trail?: boolean }
 
 const TOP_OK = ['apiVersion', 'kind', 'metadata', 'spec', 'status']
 const SPEC_OK = ['containers', 'initContainers', 'nodeName', 'nodeSelector', 'tolerations', 'affinity', 'restartPolicy', 'volumes', 'serviceAccountName', 'serviceAccount', 'priorityClassName', 'schedulerName', 'hostNetwork', 'terminationGracePeriodSeconds', 'imagePullSecrets', 'securityContext', 'dnsPolicy', 'topologySpreadConstraints']
@@ -414,11 +456,23 @@ function strictCheck(kind: string, doc: Record<string, unknown>, spec: Record<st
   }
   return null
 }
+/** Typfehler wie beim JSON-Dekodieren im API-Server: Env-Werte, command und args müssen Strings sein (`value: 3306` ist ungültig, `value: "3306"` nicht). */
+function typeCheck(containers: unknown, prefix: string, kind: string, verb: string, file: string): string | null {
+  const tn = (v: unknown) => (typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'bool' : Array.isArray(v) ? 'array' : v && typeof v === 'object' ? 'object' : null)
+  const mk = (t: string, struct: string, field: string) => `Error from server (BadRequest): error when ${verb} "${file}": ${kind} in version "v1" cannot be handled as a ${kind}: json: cannot unmarshal ${t} into Go struct field ${struct}.${field} of type string`
+  for (const c of asList(containers as never)) {
+    const m = asMap(c)
+    for (const e of asList(m.env)) { const t = tn(asMap(e).value); if (t) return mk(t, 'EnvVar', `${prefix}.env.value`) }
+    for (const f of ['command', 'args']) for (const a of asList(m[f])) { const t = tn(a); if (t) return mk(t, 'Container', `${prefix}.${f}`) }
+  }
+  return null
+}
 function podFromFile(st: SimState, f: NonNullable<LabSeed['files']>[string], file: string, ns: string, verb: string): { pod?: SPod; err?: string } {
   let doc: Record<string, unknown>
   try { doc = asMap(parseYaml(f.text)) } catch (e) { return { err: `error: error parsing ${file}: ${(e as Error).message}` } }
   const meta = asMap(doc.metadata as never); const spec = asMap(doc.spec as never)
   const strict = strictCheck('Pod', doc, spec, verb, file); if (strict) return { err: strict }
+  const te = typeCheck(spec.containers, 'spec.containers', 'Pod', verb, file); if (te) return { err: te }
   const name = str(meta.name as never); if (!name) return { err: `error: error validating "${file}": metadata.name fehlt` }
   const c0 = asMap(asList(spec.containers as never)[0]); const image = str(c0.image as never)
   if (!image) return { err: `The Pod "${name}" is invalid: spec.containers: Required value` }
@@ -453,9 +507,10 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   try { doc = asMap(parseYaml(f.text)) } catch (e) { return { out: `error: error parsing ${fname}: ${(e as Error).message}`, err: true } }
   const kind = str(doc.kind as never) ?? ''; const meta = asMap(doc.metadata as never); const spec = asMap(doc.spec as never)
   const name = str(meta.name as never); const ons = str(meta.namespace as never) ?? ns
-  const verb = cmd === 'create' ? 'creating' : 'applying'
+  const verb = cmd === 'create' ? 'creating' : cmd === 'replace' ? 'replacing' : 'applying'
   const bad = (field: string) => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
   if (!name) return { out: `error: error validating "${fname}": metadata.name fehlt`, err: true }
+  if (kind === 'ConfigMap' || kind === 'Secret') return cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb)
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
   const exists = (has: boolean, plural: string, grp = '') => has && cmd === 'create' ? { out: `Error from server (AlreadyExists): error when creating "${fname}": ${plural}${grp} "${name}" already exists`, err: true } as Result : null
   if (kind === 'PriorityClass') {
@@ -591,11 +646,199 @@ function hostCmd(st: SimState, line: string, args: string[]): Result | null {
   if (['docker', 'nerdctl'].includes(args[0])) return { out: `${args[0]}: Auf diesem Node läuft containerd – nutze \`crictl ps\`.`, err: true }
   return { out: `${args[0]}: Auf dem Node sind im Labor nur ls, cat, cp, rm, sed -i, crictl ps und hostname verfügbar (\`exit\` kehrt zurück).`, err: true }
 }
-export function run(st: SimState, raw: string): Result {
-  st.t += 9
+
+// ---------- ConfigMaps & Secrets ----------
+const CFG_KIND = (k: string) => (['configmap', 'configmaps', 'cm'].includes(k) ? 'ConfigMap' : ['secret', 'secrets'].includes(k) ? 'Secret' : null)
+const plural = (k: 'ConfigMap' | 'Secret') => (k === 'ConfigMap' ? 'configmaps' : 'secrets')
+const slug = (k: 'ConfigMap' | 'Secret') => (k === 'ConfigMap' ? 'configmap' : 'secret')
+const jsonObj = (kind: 'ConfigMap' | 'Secret', o: { name: string; ns: string; data: Record<string, string>; type?: string }) => ({ apiVersion: 'v1', kind, metadata: { name: o.name, namespace: o.ns }, data: o.data, ...(kind === 'Secret' ? { type: o.type ?? 'Opaque' } : {}) })
+function jsonPath(obj: unknown, expr: string): string {
+  const m = /^\{(.*)\}$/.exec(expr.trim()); const path = (m ? m[1] : expr).trim()
+  const parts = [...path.matchAll(/\.((?:\\.|[^.[\]])+)|\['([^']+)'\]/g)].map(x => (x[1] ?? x[2]).replace(/\\\./g, '.'))
+  let cur: unknown = obj
+  for (const k of parts) { if (cur === null || typeof cur !== 'object') return ''; cur = (cur as Record<string, unknown>)[k] }
+  return cur === null || cur === undefined ? '' : typeof cur === 'object' ? JSON.stringify(cur) : String(cur)
+}
+/** `kubectl create configmap|secret generic NAME --from-literal/--from-file/--from-env-file [--dry-run=client -o yaml]` */
+function createCfg(st: SimState, kind: 'ConfigMap' | 'Secret', rest: string[], ns: string): Result {
+  const skip = kind === 'ConfigMap' ? 1 : 2
+  const lits: string[] = [], fls: string[] = [], envf: string[] = [], pos: string[] = []
+  const VAL = ['-n', '--namespace', '-o', '--output', '--type']
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]; const eq = a.indexOf('=')
+    const val = (flag: string) => (a === flag ? rest[++i] ?? '' : a.slice(eq + 1))
+    if (a === '--from-literal' || a.startsWith('--from-literal=')) lits.push(val('--from-literal'))
+    else if (a === '--from-file' || a.startsWith('--from-file=')) fls.push(val('--from-file'))
+    else if (a === '--from-env-file' || a.startsWith('--from-env-file=')) envf.push(val('--from-env-file'))
+    else if (VAL.includes(a)) i++
+    else if (a.startsWith('-')) continue
+    else pos.push(a)
+  }
+  const names = pos.slice(skip)
+  if (kind === 'Secret' && pos[1] !== 'generic') return { out: pos[1] === 'tls' || pos[1] === 'docker-registry' ? `Im Labor wird nur \`kubectl create secret generic\` unterstützt (${pos[1]}-Secrets folgen in den Sektoren zu TLS und Image-Sicherheit).` : `error: must specify one of: generic, docker-registry, tls`, err: true }
+  if (names.length !== 1) return { out: `error: exactly one NAME is required, got ${names.length}`, err: true }
+  const name = names[0]
+  const ne = nameErr(kind, name); if (ne) return { out: ne, err: true }
+  const data: Record<string, string> = {}
+  const add = (k: string, v: string): string | null => { const ke = keyErr(kind, name, k); if (ke) return ke; if (k in data) return `error: cannot add key "${k}", another key by that name already exists in Data for ${kind} "${name}"`; data[k] = kind === 'Secret' ? b64enc(v) : v; return null }
+  for (const l of lits) { const eq = l.indexOf('='); if (eq <= 0) return { out: `error: invalid literal source ${l}, expected key=value`, err: true }; const e = add(l.slice(0, eq), l.slice(eq + 1)); if (e) return { out: e, err: true } }
+  for (const f of fls) {
+    const eq = f.indexOf('='); const path = eq > 0 ? f.slice(eq + 1) : f; const key = eq > 0 ? f.slice(0, eq) : path.split('/').pop()!
+    const file = st.files[path.split('/').pop()!] ?? st.files[path]; if (!file) return { out: `error: error reading ${path}: no such file or directory`, err: true }
+    const e = add(key, file.text); if (e) return { out: e, err: true }
+  }
+  for (const f of envf) {
+    const file = st.files[f.split('/').pop()!] ?? st.files[f]; if (!file) return { out: `error: error reading ${f}: no such file or directory`, err: true }
+    for (const line of file.text.split('\n')) { const t = line.trim(); if (!t || t.startsWith('#')) continue; const eq = t.indexOf('='); const e = add(eq < 0 ? t : t.slice(0, eq), eq < 0 ? '' : t.slice(eq + 1)); if (e) return { out: e, err: true } }
+  }
+  const type = (() => { const i = rest.findIndex(a => a === '--type' || a.startsWith('--type=')); return i < 0 ? 'Opaque' : rest[i] === '--type' ? rest[i + 1] : rest[i].slice(7) })()
+  const dry = rest.some(a => a.startsWith('--dry-run'))
+  const oi = rest.findIndex(a => a === '-o' || a === '--output' || a.startsWith('-o=') || a.startsWith('--output=') || /^-o[a-z]/.test(a))
+  const ofmt = oi < 0 ? '' : rest[oi].includes('=') ? rest[oi].split('=')[1] : /^-o[a-z]/.test(rest[oi]) ? rest[oi].slice(2) : rest[oi + 1]
+  const obj = { name, ns, data, type }
+  if (dry) return { out: ofmt === 'yaml' ? dumpObj(kind, obj, false) : ofmt === 'json' ? JSON.stringify(jsonObj(kind, obj), null, 2) : `${slug(kind)}/${name} created (dry run)` }
+  if (!st.namespaces.includes(ns)) return { out: `Error from server (NotFound): namespaces "${ns}" not found`, err: true }
+  if (kind === 'ConfigMap' ? st.cms.some(c => c.name === name && c.ns === ns) : st.secrets.some(c => c.name === name && c.ns === ns)) return { out: `Error from server (AlreadyExists): ${plural(kind)} "${name}" already exists`, err: true }
+  if (kind === 'ConfigMap') st.cms.push({ name, ns, data, created: st.t }); else st.secrets.push({ name, ns, type, data, created: st.t })
+  reconcile(st)
+  return { out: `${slug(kind)}/${name} created` }
+}
+/** `kubectl apply|create -f` für kind: ConfigMap / Secret (Typ- und base64-Prüfung wie der API-Server, stringData). */
+function cfgObjectOp(st: SimState, cmd: string, doc: Record<string, unknown>, kind: 'ConfigMap' | 'Secret', name: string, ns: string, fname: string, verb: string): Result {
+  const bad = (field: string): Result => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
+  const cant = (msg: string): Result => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: ${msg}`, err: true })
+  const allowed = ['apiVersion', 'kind', 'metadata', 'data', 'binaryData', 'immutable', ...(kind === 'Secret' ? ['stringData', 'type'] : [])]
+  for (const k of Object.keys(doc)) if (!allowed.includes(k)) return bad(k)
+  if (str(doc.apiVersion as never) !== 'v1') return { out: `error: unable to recognize "${fname}": no matches for kind "${kind}" in version "${str(doc.apiVersion as never) ?? ''}"`, err: true }
+  const ne = nameErr(kind, name); if (ne) return { out: ne, err: true }
+  if (!st.namespaces.includes(ns)) return { out: `Error from server (NotFound): error when ${verb} "${fname}": namespaces "${ns}" not found`, err: true }
+  const tn = (v: unknown) => (typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'bool' : Array.isArray(v) ? 'array' : v && typeof v === 'object' ? 'object' : null)
+  const field = kind === 'ConfigMap' ? 'string' : '[]uint8'
+  const data: Record<string, string> = {}
+  for (const [k, v] of Object.entries(asMap(doc.data as never))) {
+    const t = tn(v); if (t) return cant(`json: cannot unmarshal ${t} into Go struct field ${kind}.data of type ${kind === 'ConfigMap' ? 'string' : field}`)
+    const val = v === null ? '' : String(v)
+    if (kind === 'Secret') { const e = b64err(val); if (e !== null) return cant(`illegal base64 data at input byte ${e}`) }
+    const ke = keyErr(kind, name, k); if (ke) return { out: ke, err: true }
+    data[k] = val
+  }
+  if (kind === 'Secret') for (const [k, v] of Object.entries(asMap(doc.stringData as never))) {
+    const t = tn(v); if (t) return cant(`json: cannot unmarshal ${t} into Go struct field Secret.stringData of type string`)
+    const ke = keyErr(kind, name, k); if (ke) return { out: ke, err: true }
+    data[k] = b64enc(v === null ? '' : String(v))
+  }
+  const type = str(doc.type as never) ?? 'Opaque'
+  const list = kind === 'ConfigMap' ? st.cms : st.secrets; const ex = (list as { name: string; ns: string }[]).find(c => c.name === name && c.ns === ns)
+  if (ex && cmd === 'create') return { out: `Error from server (AlreadyExists): error when creating "${fname}": ${plural(kind)} "${name}" already exists`, err: true }
+  if (!ex && cmd === 'replace') return { out: `Error from server (NotFound): error when replacing "${fname}": ${plural(kind)} "${name}" not found`, err: true }
+  if (ex && kind === 'Secret' && (ex as SSecret).type !== type) return { out: `The Secret "${name}" is invalid: type: Invalid value: "${type}": field is immutable`, err: true }
+  if (ex) {
+    const same = JSON.stringify(Object.entries((ex as SCm).data).sort()) === JSON.stringify(Object.entries(data).sort())
+    ;(ex as SCm).data = data; reconcile(st); return { out: `${slug(kind)}/${name} ${same ? 'unchanged' : 'configured'}` }
+  }
+  if (kind === 'ConfigMap') st.cms.push({ name, ns, data, created: st.t }); else st.secrets.push({ name, ns, type, data, created: st.t })
+  reconcile(st)
+  return { out: `${slug(kind)}/${name} created` }
+}
+const cfgOf = (st: SimState, kind: 'ConfigMap' | 'Secret', ns: string, name: string): (SCm & { type?: string }) | undefined => (kind === 'ConfigMap' ? cfgLookup(st).cm(ns, name) : cfgLookup(st).secret(ns, name))
+function getCfg(st: SimState, kind: 'ConfigMap' | 'Secret', rest: string[], ns: string, all: boolean): Result {
+  const name = rest[1] && !rest[1].startsWith('-') ? rest[1] : undefined
+  const oi = rest.findIndex(a => a === '-o' || a === '--output'); const joined = rest.join(' ')
+  const jp = rest.map(a => /jsonpath=(.*)$/.exec(a)?.[1]).find(x => x !== undefined)
+  const yaml = /(^|\s)(-o|--output)(=|\s)?yaml(\s|$)|-oyaml/.test(joined); const json = /(^|\s)(-o|--output)(=|\s)?json(\s|$)|-ojson/.test(joined)
+  void oi
+  if (name) {
+    const o = cfgOf(st, kind, ns, name)
+    if (!o) return { out: `Error from server (NotFound): ${plural(kind)} "${name}" not found`, err: true }
+    const obj = { name, ns, data: o.data, type: (o as SSecret).type }
+    if (jp !== undefined) return { out: jsonPath(jsonObj(kind, obj), jp) }
+    if (yaml) return { out: dumpObj(kind, obj, true) }
+    if (json) return { out: JSON.stringify(jsonObj(kind, obj), null, 2) }
+  }
+  const nss = all ? st.namespaces : [ns]
+  const rows: string[][] = []
+  for (const n of nss) {
+    if (kind === 'ConfigMap' && st.namespaces.includes(n)) rows.push([...(all ? [n] : []), 'kube-root-ca.crt', '1', '2d'])
+    for (const c of (kind === 'ConfigMap' ? st.cms : st.secrets).filter(c => c.ns === n)) {
+      if (name && c.name !== name) continue
+      rows.push([...(all ? [n] : []), c.name, ...(kind === 'Secret' ? [(c as SSecret).type] : []), String(Object.keys(c.data).length), age(st, c.created)])
+    }
+  }
+  const shown = name ? rows.filter(r => r[all ? 1 : 0] === name) : rows
+  if (!shown.length) return { out: `No resources found in ${ns} namespace.` }
+  return { out: table([[...(all ? ['NAMESPACE'] : []), 'NAME', ...(kind === 'Secret' ? ['TYPE'] : []), 'DATA', 'AGE'], ...shown]) }
+}
+function describeCfg(st: SimState, kind: 'ConfigMap' | 'Secret', name: string | undefined, ns: string): Result {
+  const o = name ? cfgOf(st, kind, ns, name) : undefined
+  if (!name || !o) return { out: `Error from server (NotFound): ${plural(kind)} "${name ?? ''}" not found`, err: true }
+  const head = `Name:         ${name}\nNamespace:    ${ns}\nLabels:       <none>\nAnnotations:  <none>\n\n`
+  const keys = Object.keys(o.data)
+  if (kind === 'Secret') { const w = Math.max(0, ...keys.map(k => k.length)) + 2; return { out: `${head}Type:  ${(o as SSecret).type}\n\nData\n====\n${keys.map(k => `${(k + ':').padEnd(w)}${b64dec(o.data[k]).length} bytes`).join('\n')}` } }
+  return { out: `${head}Data\n====\n${keys.map(k => `${k}:\n----\n${o.data[k]}\n`).join('\n')}\nBinaryData\n====\n\nEvents:  <none>` }
+}
+/** Pod-Beschreibung: Command/Args, Status-Details, Environment, Mounts, Volumes. */
+function podCfgBlocks(p: SPod): { cmd: string; state: string; env: string; mounts: string; vols: string } {
+  const sp = p.spec; const ind = '      '
+  const cmd = `${sp?.command?.length ? `    Command:\n${sp.command.map(c => ind + c).join('\n')}\n` : ''}${sp?.args?.length ? `    Args:\n${sp.args.map(c => ind + c).join('\n')}\n` : ''}`
+  const code = p.rtExit ?? 0
+  const state = p.status === 'CreateContainerConfigError' || p.status === 'ContainerCreating' || p.status === 'RunContainerError' ? `    State:          Waiting\n      Reason:       ${p.status}`
+    : p.status === 'CrashLoopBackOff' && p.rtExit !== undefined ? `    State:          Waiting\n      Reason:       CrashLoopBackOff\n    Last State:     Terminated\n      Reason:       ${code === 0 ? 'Completed' : 'Error'}\n      Exit Code:    ${code}`
+    : p.status === 'Completed' ? `    State:          Terminated\n      Reason:       Completed\n      Exit Code:    0`
+    : p.status === 'Error' ? `    State:          Terminated\n      Reason:       Error\n      Exit Code:    ${code}`
+    : ''
+  const ef = (sp?.envFrom ?? []).map(f => `      ${f.name}  ${f.kind === 'configMap' ? 'ConfigMap' : 'Secret'}  Optional: ${!!f.optional}`)
+  const ev = (sp?.env ?? []).map(e => e.ref ? `      ${e.name}:  <set to the key '${e.ref.key}' ${e.ref.kind === 'configMap' ? 'of config map' : 'in secret'} '${e.ref.name}'>  Optional: ${!!e.ref.optional}` : `      ${e.name}:  ${e.value}`)
+  const env = `${ef.length ? `    Environment Variables from:\n${ef.join('\n')}\n` : ''}${ev.length ? `    Environment:\n${ev.join('\n')}\n` : ''}`
+  const mounts = (sp?.mounts ?? []).length ? `    Mounts:\n${sp!.mounts!.map(m => `      ${m.path} from ${m.vol} (rw)`).join('\n')}\n` : ''
+  const vols = (sp?.mounts ?? []).length ? `Volumes:\n${[...new Map(sp!.mounts!.map(m => [m.vol, m])).values()].map(m => m.kind === 'configMap' ? `  ${m.vol}:\n    Type:      ConfigMap (a volume populated by a ConfigMap)\n    Name:      ${m.src}\n    Optional:  ${!!m.optional}` : `  ${m.vol}:\n    Type:        Secret (a volume populated by a Secret)\n    SecretName:  ${m.src}\n    Optional:    ${!!m.optional}`).join('\n')}\n` : ''
+  return { cmd, state, env, mounts, vols }
+}
+const splitPipe = (line: string): string[] => {
+  const out: string[] = []; let cur = ''; let q = ''
+  for (let i = 0; i < line.length; i++) { const c = line[i]
+    if (q) { if (c === q) q = ''; cur += c; continue }
+    if (c === '"' || c === "'") { q = c; cur += c; continue }
+    if (c === '|' && line[i + 1] !== '|' && line[i - 1] !== '|') { out.push(cur.trim()); cur = ''; continue }
+    cur += c }
+  out.push(cur.trim()); return out
+}
+function runPipe(st: SimState, segs: string[]): Result {
+  const w0: string[] = segs[0].match(/\S+/g) ?? []
+  // `kubectl get secrets … -o json | kubectl replace -f -` (alle Secrets neu schreiben → werden mit aktueller Verschlüsselung gespeichert)
+  if (segs.length === 2 && /^kubectl\s+get\s+secrets?\b/.test(segs[0]) && /^kubectl\s+replace\s+-f\s+-$/.test(segs[1])) {
+    const all = w0.includes('-A') || w0.includes('--all-namespaces'); const nsI = w0.findIndex(a => a === '-n' || a === '--namespace')
+    const ns = nsI >= 0 ? w0[nsI + 1] : st.ctxNs
+    const l = st.secrets.filter(x => all || x.ns === ns)
+    return { out: l.length ? l.map(x => `secret/${x.name} replaced`).join('\n') : '' }
+  }
+  let cur = run(st, segs[0], true)
+  if (cur.err) return cur
+  for (const seg of segs.slice(1)) {
+    const w = seg.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)?.map(t => t.replace(/["']/g, '')) ?? []
+    if (w[0] === 'kubectl' && ['apply', 'create', 'replace'].includes(w[1]) && w.slice(2).join(' ').replace(/\s+/g, ' ').endsWith('-f -')) {
+      st.files['-'] = { text: cur.out, kind: 'Object' }
+      try { cur = run(st, seg, true) } finally { delete st.files['-'] }
+    } else if (w[0] === 'base64') {
+      const dec = w.some(a => a === '-d' || a === '--decode' || a === '-D')
+      const input = cur.out + (cur.trail ? '\n' : '')
+      if (dec) { const clean = input.replace(/\s+/g, ''); const e = b64err(clean); if (e !== null) return { out: `base64: invalid input`, err: true }; cur = { out: b64dec(clean) } }
+      else cur = { out: b64enc(input) }
+    } else if (w[0] === 'grep') {
+      const ic = w.includes('-i'); const pat = w.slice(1).filter(a => !a.startsWith('-'))[0] ?? ''; let re: RegExp
+      try { re = new RegExp(pat, ic ? 'i' : '') } catch { return { out: `grep: Invalid regular expression`, err: true } }
+      const v = w.includes('-v'); cur = { out: cur.out.split('\n').filter(l => re.test(l) !== v).join('\n') }
+    } else if (w[0] === 'wc' && w[1] === '-l') cur = { out: String(cur.out ? cur.out.split('\n').length : 0) }
+    else if (w[0] === 'sort') cur = { out: cur.out.split('\n').sort().join('\n') }
+    else return { out: `Im Labor sind Pipes mit base64, grep, sort, wc -l und kubectl apply/create/replace -f - möglich.`, err: true }
+  }
+  return cur
+}
+export function run(st: SimState, raw: string, piped = false): Result {
+  if (!piped) st.t += 9
   const line = raw.trim().replace(/^\$\s*/, '')
-  st.history.push(line)
+  if (!piped) st.history.push(line)
   if (!line) return { out: '' }
+  { const segs = splitPipe(line); if (segs.length > 1) return runPipe(st, segs) }
   const args = (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(t => t.replace(/["']/g, ''))
   if (args[0] === 'minikube') {
     if (args[1] === 'status') return { out: st.nodes.map(n => `${n.name}\ntype: ${n.role === 'control-plane' ? 'Control Plane\nhost: Running\nkubelet: Running\napiserver: Running\nkubeconfig: Configured' : 'Worker\nhost: Running\nkubelet: Running'}\n`).join('\n') }
@@ -615,6 +858,7 @@ export function run(st: SimState, raw: string): Result {
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
   if (st.host) { const r = hostCmd(st, line, args); if (r) return r }
+  if (args[0] === 'echo') { const n = args[1] === '-n'; return { out: args.slice(n ? 2 : 1).join(' '), trail: !n } }
   if (args[0] === 'cat' && args[1]) { const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
   if (args[0] === 'sed' && args[1] === '-i') {
     const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const f = st.files[args[3]]
@@ -656,6 +900,7 @@ export function run(st: SimState, raw: string): Result {
   if (cmd === 'get') {
     const kind = kindOf(rest[0] ?? '')
     const sel = parseSel(rest)
+    { const ck = CFG_KIND(kind); if (ck) return getCfg(st, ck, rest, ns, all) }
     if (kind === 'pod' || kind === 'po') {
       if (rest[1] && !rest[1].startsWith('-')) { const p = inNs(st.pods).find(p => p.name === rest[1]); if (!p) return { out: `Error from server (NotFound): pods "${rest[1]}" not found`, err: true } }
       const list = inNs(st.pods).filter(p => !sel || sel(p.labels))
@@ -735,6 +980,8 @@ export function run(st: SimState, raw: string): Result {
     return { out: `error: the server doesn't have a resource type "${rest[0] ?? ''}"`, err: true }
   }
 
+  // ---------- create configmap / secret ----------
+  if (cmd === 'create') { const ck = CFG_KIND(rest[0] ?? ''); if (ck) return createCfg(st, ck, rest, ns) }
   // ---------- create namespace / quota / deployment ----------
   if (cmd === 'create' && (rest[0] === 'namespace' || rest[0] === 'ns')) {
     const name = rest[1]; if (!name || name.startsWith('-')) return { out: 'error: NAME is required', err: true }
@@ -796,7 +1043,7 @@ export function run(st: SimState, raw: string): Result {
     const ex = st.deploys.find(d => d.name === pf.name && d.ns === dns)
     const saveCfg = rest.includes('--save-config')
     let strat: Strategy | undefined
-    if (cmd !== 'diff') { try { const y = asMap(parseYaml(f.text)); const r = strategyOf(asMap(y.spec), pf.name); if (typeof r === 'string') return { out: r, err: true }; if (Object.keys(asMap(asMap(y.spec).strategy)).length) strat = r } catch { /* YAML-Fehler fängt der übrige Pfad */ } }
+    if (cmd !== 'diff') { try { const y = asMap(parseYaml(f.text)); const te = typeCheck(asMap(asMap(asMap(y.spec).template).spec).containers, 'spec.template.spec.containers', 'Deployment', cmd === 'create' ? 'creating' : 'applying', fname); if (te) return { out: te, err: true }; const r = strategyOf(asMap(y.spec), pf.name); if (typeof r === 'string') return { out: r, err: true }; if (Object.keys(asMap(asMap(y.spec).strategy)).length) strat = r } catch { /* YAML-Fehler fängt der übrige Pfad */ } }
     const recordNote = rest.some(a => a === '--record' || a === '--record=true') ? 'Flag --record has been deprecated, --record will be removed in the future\n' : ''
     const recordCause = recordNote ? `kubectl ${[cmd, ...rest.filter(a => !a.startsWith('--record'))].join(' ').replace(/ -f /, ' --filename=')} --record=true` : undefined
     if (cmd === 'diff') {
@@ -963,6 +1210,12 @@ export function run(st: SimState, raw: string): Result {
   if (cmd === 'delete' && (rest.includes('-f') || rest.includes('--filename'))) {
     const fname = rest[(rest.includes('-f') ? rest.indexOf('-f') : rest.indexOf('--filename')) + 1]; const f = st.files[fname]
     if (!f) return { out: `error: the path "${fname}" does not exist`, err: true }
+    if (f.kind === 'Object') {
+      let d: Record<string, unknown>; try { d = asMap(parseYaml(f.text)) } catch (e) { return { out: `error: error parsing ${fname}: ${(e as Error).message}`, err: true } }
+      const ck = CFG_KIND((str(d.kind as never) ?? '').toLowerCase()); const nm = str(asMap(d.metadata as never).name as never) ?? ''
+      if (ck) { const list = ck === 'ConfigMap' ? st.cms : st.secrets; const ex = list.find(c => c.name === nm && c.ns === ns); if (!ex) return { out: `Error from server (NotFound): error when deleting "${fname}": ${plural(ck)} "${nm}" not found`, err: true }
+        if (ck === 'ConfigMap') st.cms = st.cms.filter(c => c !== ex); else st.secrets = st.secrets.filter(c => c !== ex); reconcile(st); return { out: `${slug(ck)} "${nm}" deleted` } }
+    }
     if (f.kind === 'Pod') { const r = podFromFile(st, f, fname, ns, 'deleting'); if (r.err) return { out: r.err, err: true }
       const ex = st.pods.find(p => p.name === r.pod!.name && p.ns === r.pod!.ns); if (!ex) return { out: `Error from server (NotFound): error when deleting "${fname}": pods "${r.pod!.name}" not found`, err: true }
       st.pods = st.pods.filter(p => p !== ex); st.deletedPods++; reconcile(st); return { out: `pod "${r.pod!.name}" deleted` } }
@@ -1014,6 +1267,13 @@ export function run(st: SimState, raw: string): Result {
       if (st.ctxNs === name) st.ctxNs = 'default'
       return { out: `namespace "${name}" deleted (inklusive aller Objekte darin)` }
     }
+    { const ck = CFG_KIND(k)
+      if (ck) {
+        const list = ck === 'ConfigMap' ? st.cms : st.secrets
+        if (!list.some(c => c.name === name && c.ns === ns)) return { out: `Error from server (NotFound): ${plural(ck)} "${name ?? ''}" not found`, err: true }
+        if (ck === 'ConfigMap') st.cms = st.cms.filter(c => !(c.name === name && c.ns === ns)); else st.secrets = st.secrets.filter(c => !(c.name === name && c.ns === ns))
+        reconcile(st); return { out: `${slug(ck)} "${name}" deleted` }
+      } }
     return { out: `error: unsupported resource "${rest[0] ?? ''}"`, err: true }
   }
 
@@ -1092,16 +1352,22 @@ export function run(st: SimState, raw: string): Result {
     const q = st.quotas.find(q => q.name === rest[1] && q.ns === ns); if (!q) return { out: `Error from server (NotFound): resourcequotas "${rest[1] ?? ''}" not found`, err: true }
     return { out: `Name:       ${q.name}\nNamespace:  ${q.ns}\nResource         Used  Hard\n--------         ----  ----\n${quotaLines(st, q).map(x => `${x[0].padEnd(16)} ${x[1].padEnd(5)} ${x[2]}`).join('\n')}` }
   }
+  if (cmd === 'describe' && CFG_KIND(rest[0] ?? '')) return describeCfg(st, CFG_KIND(rest[0])!, rest[1], ns)
   if (cmd === 'describe' && (rest[0] === 'pod' || rest[0] === 'pods' || rest[0] === 'po')) {
     const p = st.pods.find(p => p.name === rest[1] && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${rest[1] ?? ''}" not found`, err: true }
     const o = p.owner ? `ReplicaSet/${p.owner}` : p.static ? `Node/${p.node}` : p.ds ? `DaemonSet/${p.ds}` : '<none>'
+    const cb = podCfgBlocks(p)
+    const extraEv = st.events.filter(e => e.obj === `pod/${p.name}` && e.from === 'kubelet' && ['Failed', 'FailedMount', 'BackOff'].includes(e.reason))
     const sname = p.spec?.schedulerName ?? 'default-scheduler'
     const nsel = Object.entries(p.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>'
     const tols = ['node.kubernetes.io/not-ready:NoExecute op=Exists for 300s', 'node.kubernetes.io/unreachable:NoExecute op=Exists for 300s', ...(p.spec?.tolerations ?? []).map(t => `${t.key ?? ''}${t.value !== undefined && t.operator !== 'Exists' ? '=' + t.value : ''}${t.effect ? ':' + t.effect : ''} op=${t.operator ?? 'Equal'}`.trim())]
     const events = p.pending
       ? ((p.reason === 'no-scheduler' || (p.reason ?? '').startsWith('sched:')) ? 'Events:            <none>' : `Events:\n  Type     Reason            Age   From               Message\n  ----     ------            ----  ----               -------\n  Warning  FailedScheduling  ${age(st, p.created)}   ${sname}  ${p.reason ?? ''}`)
       : `Events:\n  Type    Reason     From               Message\n  ----    ------     ----               -------\n${p.spec?.nodeName || p.static ? '' : `  Normal  Scheduled  ${(p.by ?? sname).padEnd(17)}  Successfully assigned ${p.ns}/${p.name} to ${p.node}\n`}  Normal  Pulled     kubelet            Container image "${p.image}" already present on machine\n  Normal  Created    kubelet            Created container ${baseName(p.image)}\n  Normal  Started    kubelet            Started container ${baseName(p.image)}`
-    return { out: `Name:             ${p.name}\nNamespace:        ${p.ns}\nNode:             ${p.pending ? '<none>' : `${p.node}/${st.nodes.find(n => n.name === p.node)?.ip ?? ''}`}\nLabels:           ${lbl(p.labels).replace(/,/g, ', ') || '<none>'}\nStatus:           ${p.status ?? (p.pending ? 'Pending' : 'Running')}\nPriority:         ${p.prio ?? 0}\nIP:               ${p.pending ? '' : p.ip}\nControlled By:    ${o}\nContainers:\n  ${baseName(p.image)}:\n    Image:          ${p.image}\n    State:          ${p.pending ? 'Waiting' : 'Running'}\n    Restart Count:  ${p.restarts}\n${resBlock(p)}QoS Class:       ${qos(p)}\nNode-Selectors:   ${nsel}\nTolerations:      ${tols.join('\n                  ')}\n${events}` }
+    const cfgFail = p.status === 'CreateContainerConfigError' || p.status === 'ContainerCreating'
+    const evLines = extraEv.map(e => `  ${e.type.padEnd(7)}  ${e.reason.padEnd(10)}  kubelet            ${e.msg}`).join('\n')
+    const evOut = (cfgFail ? events.replace(/\n  Normal  Created[\s\S]*$/, '') : events) + (evLines ? '\n' + evLines : '')
+    return { out: `Name:             ${p.name}\nNamespace:        ${p.ns}\nNode:             ${p.pending ? '<none>' : `${p.node}/${st.nodes.find(n => n.name === p.node)?.ip ?? ''}`}\nLabels:           ${lbl(p.labels).replace(/,/g, ', ') || '<none>'}\nStatus:           ${p.status ?? (p.pending ? 'Pending' : 'Running')}\nPriority:         ${p.prio ?? 0}\nIP:               ${p.pending ? '' : p.ip}\nControlled By:    ${o}\nContainers:\n  ${baseName(p.image)}:\n    Image:          ${p.image}\n${cb.cmd}${cb.state ? cb.state : `    State:          ${p.pending ? 'Waiting' : 'Running'}`}\n    Restart Count:  ${p.restarts}\n${resBlock(p)}${cb.env}${cb.mounts}${cb.vols}QoS Class:       ${qos(p)}\nNode-Selectors:   ${nsel}\nTolerations:      ${tols.join('\n                  ')}\n${evOut}` }
   }
   if (cmd === 'describe' && (rest[0] === 'node' || rest[0] === 'nodes' || rest[0] === 'no')) {
     const n = st.nodes.find(n => n.name === rest[1]); if (!n) return { out: `Error from server (NotFound): nodes "${rest[1] ?? ''}" not found`, err: true }
@@ -1136,6 +1402,7 @@ export function run(st: SimState, raw: string): Result {
       let chosen = allC ? cs : cflag ? cs.filter(c => c.name === cflag) : [cs[0]]
       if (!allC && !cflag && cs.length > 1) notes.push(`Defaulted container "${cs[0].name}" out of: ${cs.map(c => c.name).join(', ')}`)
       for (const c of chosen) {
+        if ((p.status === 'CreateContainerConfigError' || p.status === 'ContainerCreating') && !prev) return { out: `Error from server (BadRequest): container "${c.name}" in pod "${p.name}" is waiting to start: ${p.status}`, err: true }
         if (p.status === 'ImagePullBackOff' && !prev) return { out: `Error from server (BadRequest): container "${c.name}" in pod "${p.name}" is waiting to start: trying and failing to pull image`, err: true }
         if (prev && p.restarts === 0) return { out: `Error from server (BadRequest): previous terminated container "${c.name}" in pod "${p.name}" not found`, err: true }
         let txt = logText(st, p, c, ns, prev)
@@ -1150,6 +1417,12 @@ export function run(st: SimState, raw: string): Result {
     if (!p) return { out: `Error from server (NotFound): pods "${pn ?? ''}" not found`, err: true }
     if (i < 0) return { out: 'error: you must specify at least one command for the container (nach `--`)', err: true }
     const c = rest.slice(i + 1).join(' ')
+    if (p.status === 'Completed' || p.status === 'Error') return { out: `error: cannot exec into a container in a completed pod; current phase is ${p.status === 'Completed' ? 'Succeeded' : 'Failed'}`, err: true }
+    if (p.status === 'CreateContainerConfigError' || p.status === 'ContainerCreating') return { out: `error: unable to upgrade connection: container not found ("${p.spec?.cnames?.[0]?.name ?? baseName(p.image)}")`, err: true }
+    if (p.env && p.spec) {
+      const w = rest.slice(i + 1); const r = execIn(w, p.env, mountFiles(p.ns, p.spec.mounts, cfgLookup(st)))
+      return { out: r.out.join('\n') + (r.exit !== 0 ? `${r.out.length ? '\n' : ''}command terminated with exit code ${r.exit}` : ''), err: r.exit !== 0, trail: r.out.length > 0 && w[0] === 'echo' }
+    }
     if (/^\/?(bin\/)?(ba)?sh$/.test(c)) return { out: `root@${p.name}:/#  (interaktive Shell – im Simulator nur angedeutet; mit "exit" verlässt du sie)` }
     if (c === 'ls') return { out: 'bin  boot  dev  etc  home  lib  proc  root  run  sbin  tmp  usr  var' }
     return { out: `(Befehl "${c}" im Container ausgeführt)` }
@@ -1228,6 +1501,15 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
       return (g.image === undefined || d.image === g.image) && (g.rev === undefined || cur?.n === g.rev) && (g.revs === undefined || (d.revs?.length ?? 0) === g.revs)
         && (g.done === undefined || (g.done === (c.up === d.replicas && c.updated === d.replicas && oldPods === 0))) && (g.strategy === undefined || (d.strategy?.type ?? 'RollingUpdate') === g.strategy) && (g.cause === undefined || (cur?.cause ?? '').includes(g.cause)) }
     case 'metrics': return metricsReady(st) === g.ready
+    case 'cfg': { const k = g.kind === 'configmap' ? 'ConfigMap' : 'Secret'; const o = cfgOf(st, k, g.ns ?? 'default', g.name); const has = g.has !== false
+      if (!has) return !o
+      if (!o) return false
+      if (g.key !== undefined && !(g.key in o.data)) return false
+      if (g.value !== undefined) return (k === 'Secret' ? b64dec(o.data[g.key ?? ''] ?? '') : o.data[g.key ?? '']) === g.value
+      return true }
+    case 'podEnv': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.env); return !!p && g.key in p.env! && (g.value === undefined || p.env![g.key] === g.value) }
+    case 'podOut': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && p.rtOut !== undefined && new RegExp(g.re).test(p.rtOut) }
+    case 'podFile': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.spec); if (!p || !p.env) return false; const v = mountFiles(p.ns, p.spec!.mounts, cfgLookup(st))[g.path]; return v !== undefined && (g.value === undefined || v === g.value) }
     case 'exists': return g.kind === 'priorityclass' ? st.priorityClasses.some(c => c.name === g.name) : g.kind === 'limitrange' ? st.limitRanges.some(l => l.name === g.name && l.ns === (g.ns ?? 'default')) : g.kind === 'resourcequota' ? st.quotas.some(q => q.name === g.name && q.ns === (g.ns ?? 'default')) : st.daemonsets.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'noPodOn': return !st.pods.some(p => p.node === g.node && (!g.label || p.labels[g.label[0]] === g.label[1]))
     case 'nodeLabel': { const n = st.nodes.find(n => n.name === g.node); return !!n && (g.value === null ? n.labels[g.key] === undefined : n.labels[g.key] === g.value) }
