@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
-  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history'
 
 export interface TheoryPage {
   title: string
@@ -143,14 +143,14 @@ export interface LabSeed {
   badImages?: string[]
   /** kubelet-Zertifikate ohne IP-SANs (typisch minikube/kind): metrics-server wird ohne `--kubelet-insecure-tls` nie bereit */
   strictKubeletTls?: boolean
-  /** Eigene Log-Ausgaben: Schlüssel `POD[/CONTAINER]` (Präfix des Pod-Namens) bzw. mit Suffix `:previous` */
+  /** Eigene Log-Ausgaben: Schlüssel `POD[/CONTAINER]` (Präfix des Pod-Namens) oder `@IMAGE` (alle Pods mit diesem Image), jeweils optional mit Suffix `:previous` */
   logs?: Record<string, string>
 }
 export interface LabTask extends TaskBase {
   kind: 'lab'
   seed: LabSeed
   goals: { text: string; goal: LabGoal }[]
-  /** Musterlösung; `<pod:NAME>` wird zur Laufzeit durch einen Pod-Namen des Deployments NAME ersetzt */
+  /** Musterlösung; `<pod:NAME>` wird zur Laufzeit durch einen Pod-Namen des Deployments NAME ersetzt, `<bad:NAME>` durch einen fehlerhaften (nicht bereiten) Pod */
   solution: string[]
 }
 export type Task = LabTask | ChoiceTask | MultiTask | OrderTask | ClassifyTask | TerminalTask | YamlTask | FillTask | FlowTask | DiagnoseTask | ScheduleTask

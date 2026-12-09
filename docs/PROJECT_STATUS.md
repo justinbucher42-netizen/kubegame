@@ -11,12 +11,13 @@ Letzte Aktualisierung: laufend (siehe Git-Log). Branch: `claude/nifty-dirac-1t06
 | 04 | Declarative Ops (imperativ/deklarativ, apply-Drei-Wege, kubeadm) | ✅ fertig; E2E `scripts/e2e-snap.sh e2e/zone.mjs 4` grün |
 | 05 | Scheduling I (nodeName/Binding, Labels, Taints, nodeSelector, Node Affinity, dedizierte Nodes) | ✅ Inhalt + Unit-Tests (Scheduler-Simulator `core/sched.ts`, SchedSim); E2E siehe Git-Log |
 | 06 | Scheduling II (Requests/Limits/Quota, DaemonSets, Static Pods, mehrere Scheduler, Prioritäten/Profile) | ✅ 5 Missionen + Boss; E2E `zone.mjs 6` und `zone.mjs 6 --full` (Sektoren 1–6 über die UI) grün, `e2e/review.mjs` grün, Diagramme visuell geprüft (Desktop + Mobil, `e2e/visual6.mjs`) |
-| 07–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
+| 07 | Observability & Rollouts (metrics-server/top, Logs, Rolling Updates/Rollbacks) | ✅ 3 Missionen + Boss ECHO-HYDRA H-7 (6 Stufen); E2E `zone.mjs 7` grün, Regression `zone.mjs 6` grün, Diagramme visuell geprüft (`e2e/visual7.mjs`) |
+| 08–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
 
 ## Vorgehen je Sektor
 Quellseiten lesen (Textauszüge: `scratchpad/txt`, ggf. neu von smcgown.com laden) → `src/content/zNN/` (Missionen `mNN.ts`, `boss.ts`, `index.ts`) → Eintrag in `src/content/index.ts` → ggf. Simulator-/Diagramm-Erweiterung → Vitest → E2E (`e2e/zoneN.mjs`) → Commit/Push → diese Datei aktualisieren.
 
 ## Nächster Schritt
-Sektor 07 (z07 Observability & Rollouts, Quellen 3.1, 3.2, 4.1): Quellen lesen (`scratchpad/txt/`), `src/content/z07/` anlegen, registrieren, Simulator ggf. erweitern, testen mit `scripts/e2e-snap.sh e2e/zone.mjs 7`.
+Sektor 08 (z08 Konfiguration, Quellen 4.2–4.4): Quellen lesen (`scratchpad/txt/`), `src/content/z08/` anlegen, registrieren, Simulator ggf. erweitern, testen mit `scripts/e2e-snap.sh e2e/zone.mjs 8`.
 E2E gegen Snapshot (Hot-Reload-sicher): `scripts/e2e-snap.sh e2e/<skript>`.
-Integrationstest steht nach Sektor 6 an (`zone.mjs 6 --full`, `review.mjs`).
+Integrationstest (`zone.mjs N --full`, `review.mjs`) steht nach Sektor 9/10 an.

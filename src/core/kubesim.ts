@@ -266,10 +266,13 @@ function trackRevision(st: SimState, d: SDeploy, name: string) {
   const fault = imageFault(d.image, st.badImages)
   const plan = planRollout(d.replicas, oldCount, strat, !fault)
   const R = d.replicas
+  let n = 0, o = oldCount
   for (const x of plan.steps) {
     emit(st, 'Normal', 'ScalingReplicaSet', obj, 'deployment-controller', `Scaled ${x.to > x.from ? 'up' : 'down'} replica set ${x.rs === 'new' ? name : last.rs} to ${x.to} from ${x.from}`)
-    if (x.rs === 'new' && x.to < R) rev.lines!.push(`Waiting for deployment "${d.name}" rollout to finish: ${x.to} out of ${R} new replicas have been updated...`)
-    if (x.rs === 'old' && x.to > 0 && strat.type !== 'Recreate' && plan.newN === R) rev.lines!.push(`Waiting for deployment "${d.name}" rollout to finish: ${x.to} old replicas are pending termination...`)
+    if (x.rs === 'new') n = x.to; else o = x.to
+    // kubectl rollout status meldet je Zustand: erst „x out of R new replicas“, dann „y old replicas pending termination“
+    const line = n < R ? `Waiting for deployment "${d.name}" rollout to finish: ${n} out of ${R} new replicas have been updated...` : o > 0 ? `Waiting for deployment "${d.name}" rollout to finish: ${o} old replicas are pending termination...` : (strat.type === 'Recreate' ? `Waiting for deployment "${d.name}" rollout to finish: 0 of ${R} updated replicas are available...` : '')
+    if (line && rev.lines![rev.lines!.length - 1] !== line) rev.lines!.push(line)
   }
   if (strat.type === 'Recreate') rev.lines!.unshift(`Waiting for deployment "${d.name}" rollout to finish: 0 out of ${R} new replicas have been updated...`)
   d.shown = false
@@ -345,6 +348,8 @@ const IMG_LOGS: Record<string, string[]> = {
 function logText(st: SimState, p: SPod, c: { name: string; image: string }, ns: string, previous: boolean): string {
   const suf = previous ? ':previous' : ''
   const keys = Object.keys(st.logSeed).filter(k => { const b = k.replace(/:previous$/, ''); return (previous ? k.endsWith(':previous') : !k.endsWith(':previous')) && (b === p.name || p.name.startsWith(b + '-') || b === `${p.name}/${c.name}` || (b.includes('/') && `${p.name}/${c.name}`.startsWith(b.split('/')[0] + '-') && b.split('/')[1] === c.name)) }).sort((a, b) => b.length - a.length)
+  const byImage = Object.keys(st.logSeed).find(k => k.startsWith('@') && k.replace(/:previous$/, '') === '@' + p.image + '' && (previous ? k.endsWith(':previous') : !k.endsWith(':previous')))
+  if (byImage) return st.logSeed[byImage]
   if (keys.length) return st.logSeed[keys[0]]
   if (previous && st.logSeed[p.name + suf] === undefined) { /* fällt durch */ }
   if (p.status === 'CrashLoopBackOff' && !p.logs) return `Error: failed to start application: configuration "${baseName(p.image)}.conf" not found\n(exit code 1)`
@@ -1057,7 +1062,8 @@ export function run(st: SimState, raw: string): Result {
     const d = st.deploys.find(x => x.name === rest[1] && x.ns === ns); if (!d) return { out: `Error from server (NotFound): deployments.apps "${rest[1] ?? ''}" not found`, err: true }
     const c = deployCounts(st, d); const strat = d.strategy ?? DEFAULT_STRATEGY; const revs = d.revs ?? []; const cur = revs[revs.length - 1]
     const rss = st.rs.filter(r => r.deploy === d.name && r.ns === d.ns); const curRs = rss.find(r => r.name === rsName(d)); const olds = rss.filter(r => r !== curRs)
-    const stuck = c.up < d.replicas
+    const oldPodsN = st.pods.filter(p => p.ns === d.ns && rsOf(st, p)?.deploy === d.name && p.owner !== rsName(d)).length
+    const stuck = !(c.up === d.replicas && c.updated === d.replicas && oldPodsN === 0)
     const cnt = (r: SRs) => st.pods.filter(p => p.ns === r.ns && p.owner === r.name).length
     const anns = [`deployment.kubernetes.io/revision: ${cur?.n ?? 1}`, ...(d.cause ? [`kubernetes.io/change-cause: ${d.cause}`] : [])]
     const ev = st.events.filter(e => e.obj === `deployment/${d.name}`)
@@ -1234,7 +1240,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
 export function expandSolution(seed: LabSeed, cmds: string[]): string[] {
   const st = newSim(seed)
   return cmds.map(c => {
-    const out = c.replace(/<pod:([\w-]+)>/g, (_, d) => st.pods.find(p => rsOf(st, p)?.deploy === d)?.name ?? d)
+    const out = c.replace(/<pod:([\w-]+)>/g, (_, d) => st.pods.find(p => rsOf(st, p)?.deploy === d)?.name ?? d).replace(/<bad:([\w-]+)>/g, (_, d) => st.pods.find(p => rsOf(st, p)?.deploy === d && (p.status || p.unready))?.name ?? d)
     run(st, out)
     return out
   })

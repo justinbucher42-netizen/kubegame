@@ -18,7 +18,7 @@ src/
     sourceMap.ts   alle 90 Quellseiten + 18 Zonen (Lernziele, Stufe, Voraussetzungen)
     z01/           Sektor 01: m11…m18.ts + boss.ts
     z02/           Sektor 02: m21…m25.ts + boss.ts
-    z03…z06/       Sektoren 03–06 (je mNx.ts + boss.ts + index.ts)
+    z03…z07/       Sektoren 03–07 (je mNx.ts + boss.ts + index.ts)
     index.ts       Registry – hier neue Zonen eintragen
   sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI; Workloads.tsx, Network.tsx, Declarative.tsx, Scheduling.tsx, Resources.tsx)
   ui/          Seiten und Aufgaben-Engine (tasks.tsx: 10 Aufgabentypen)
@@ -68,3 +68,8 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - Diagramme Sektor 06 (`sims/Resources.tsx`): `res-sim`, `static-pods` (Variante `ds`/`static`), `sched-pipeline`.
 - Tests: `simres.test.ts`, `simsched.test.ts`, `simdecl.test.ts`, `sched.test.ts` (Simulator), `content.test.ts`/`zones.test.ts` (Inhalte, Lab-Lösungen, Bosse).
 - E2E: `scripts/e2e-snap.sh e2e/zone.mjs N [--full]` (Seed-Snapshot bzw. kompletter UI-Weg), `e2e/visual6.mjs` (Sichtprüfung der Sektor-6-Diagramme, Desktop + Mobil).
+
+## Sektor 7: Rollouts, Metrics, Logs
+- `core/rollout.ts`: Strategie (maxSurge/maxUnavailable-Auflösung), Rollout-Planung, `imageFault`, Usage-Formatierung.
+- `core/kubesim.ts`: Revisionen je Deployment (ReplicaSet pro Pod-Template-Hash), `rollout status|history|undo|restart`, `annotate` (change-cause), `top node|pod`, metrics-server-Addon, `logs` (-c, --previous, --all-containers, -l, --tail). Goals `rollout` und `metrics`; Platzhalter `<bad:NAME>`.
+- `sims/Observability.tsx`: Diagramme `metrics-pipeline`, `log-paths`, `rollout-strategy`, `rollout-history`.

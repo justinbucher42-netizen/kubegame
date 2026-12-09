@@ -74,9 +74,9 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [3.1](https://smcgown.com/blog/kubernetes/3-1-monitor-cluster-components/) | Cluster-Komponenten überwachen | Grundlagen | ●●○○○ | Metrics Server, kubectl top | Metrics Server, kubectl top | 1.7 |
-| ⬜ | [3.2](https://smcgown.com/blog/kubernetes/3-2-managing-application-logs/) | Anwendungs-Logs | Grundlagen | ●○○○○ | kubectl logs, mehrere Container | kubectl logs, -c | 1.9 |
-| ⬜ | [4.1](https://smcgown.com/blog/kubernetes/4-1-rolling-updates-and-rollbacks/) | Rolling Updates & Rollbacks | Fortgeschritten | ●●●○○ | Strategien Recreate/RollingUpdate; rollout status/undo | rollout, strategy, undo | 1.11 |
+| ✅ | [3.1](https://smcgown.com/blog/kubernetes/3-1-monitor-cluster-components/) | Cluster-Komponenten überwachen | Grundlagen | ●●○○○ | Metrics Server, kubectl top | Metrics Server, kubectl top | 1.7 |
+| ✅ | [3.2](https://smcgown.com/blog/kubernetes/3-2-managing-application-logs/) | Anwendungs-Logs | Grundlagen | ●○○○○ | kubectl logs, mehrere Container | kubectl logs, -c | 1.9 |
+| ✅ | [4.1](https://smcgown.com/blog/kubernetes/4-1-rolling-updates-and-rollbacks/) | Rolling Updates & Rollbacks | Fortgeschritten | ●●●○○ | Strategien Recreate/RollingUpdate; rollout status/undo | rollout, strategy, undo | 1.11 |
 
 ## Sektor 8 · Konfiguration – Commands, ConfigMaps, Secrets
 

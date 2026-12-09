@@ -56,7 +56,7 @@ export function strategyOf(spec: YMap, name: string): Strategy | string {
   if (type === 'Recreate') return Object.keys(ru).length ? inv("spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'") : { type, maxSurge: '0', maxUnavailable: '0' }
   const ms = ru.maxSurge === undefined ? '25%' : String(ru.maxSurge), mu = ru.maxUnavailable === undefined ? '25%' : String(ru.maxUnavailable)
   for (const [k, v] of [['maxSurge', ms], ['maxUnavailable', mu]] as const) if (!/^\d+%?$/.test(v)) return inv(`spec.strategy.rollingUpdate.${k}: Invalid value: "${v}": a valid IntOrString must be an integer or a percentage (e.g. '5%')`)
-  if (/^0%?$/.test(ms) && /^0%?$/.test(mu)) return inv('spec.strategy.rollingUpdate.maxUnavailable: Invalid value: 0: may not be 0 when `maxSurge` is 0')
+  if (/^0%?$/.test(ms) && /^0%?$/.test(mu)) return inv('spec.strategy.rollingUpdate.maxUnavailable: Invalid value: intstr.IntOrString{Type:0, IntVal:0, StrVal:""}: may not be 0 when `maxSurge` is 0')
   return { type, maxSurge: ms, maxUnavailable: mu }
 }
 
