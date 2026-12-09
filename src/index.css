@@ -60,3 +60,6 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .caret { animation: blink 1s steps(1) infinite; }
 @keyframes dash { to { stroke-dashoffset: -24; } }
 .flow-line { stroke-dasharray: 6 6; animation: dash 1.2s linear infinite; }
+
+.field { padding: .4rem .6rem; border-radius: 8px; border: 1px solid var(--color-line); background: rgba(0,0,0,.3); color: var(--color-ink); font-family: ui-monospace, monospace; font-size: .8rem; }
+.field:focus { outline: 1px solid rgb(var(--accent-rgb)); }

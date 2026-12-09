@@ -471,7 +471,7 @@ function LabBody({ t, api }: { t: LabTask; api: Api }) {
       <div className="mt-2 flex flex-wrap gap-1.5 items-center" data-tick={tick}>
         <span className="label mr-1">Pods live:</span>
         {pods.length === 0 && <span className="text-xs text-faint">keine</span>}
-        {pods.map(p => <span key={p.name} title={`${p.node} · ${Object.entries(p.labels).map(([k, v]) => `${k}=${v}`).join(',')}`} className={`mono text-[10.5px] px-1.5 py-0.5 rounded border ${p.owner ? 'border-accent/40 text-accent' : 'border-warn/50 text-warn'}`}>{p.name}{p.owner ? '' : ' ⚠ ohne Besitzer'}</span>)}
+        {pods.map(p => <span key={p.name} title={`${p.node} · ${Object.entries(p.labels).map(([k, v]) => `${k}=${v}`).join(',')}`} className={`mono text-[10.5px] px-1.5 py-0.5 rounded border ${p.owner ? 'border-accent/40 text-accent' : 'border-warn/50 text-warn'}`}>{p.ns !== 'default' ? p.ns + '/' : ''}{p.name}{p.owner ? '' : ' ⚠ ohne Besitzer'}</span>)}
       </div>
       {!api.locked && <div className="mt-3 flex items-center gap-3"><button className="btn btn-primary" disabled={!allOk} onClick={() => api.ok('lab')}>Ziele abgeben</button>{!allOk && <span className="text-xs text-faint">Erfülle alle Ziele ({ok.filter(Boolean).length}/{ok.length}).</span>}<button className="btn btn-ghost ml-auto" onClick={api.reveal}><Eye size={15} />Ich komme nicht weiter – Lösung zeigen</button></div>}
     </div>

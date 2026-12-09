@@ -4,6 +4,7 @@ import { Play, RotateCcw, ChevronRight, ChevronDown } from 'lucide-react'
 import ClusterDiagram from './ClusterDiagram'
 import type { CompId, DiagramId } from '../core/types'
 import { Md } from '../ui/common'
+import { SvcSim, NsDns } from './Network'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -181,6 +182,8 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'rs-sim': return <RsSim />
     case 'rollout-sim': return <RolloutSim />
     case 'yaml-anatomy': return <YamlAnatomy variant={variant} />
+    case 'svc-sim': return <SvcSim variant={variant} />
+    case 'ns-dns': return <NsDns />
     case 'pod-anatomy': return <PodAnatomy />
     case 'kubectl-lab': return <KubectlLab variant={variant} />
   }

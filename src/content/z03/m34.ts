@@ -1,0 +1,197 @@
+import type { Mission } from '../../core/types'
+
+export const m34: Mission = {
+  id: 'm-3-4', zoneId: 'z03', order: 4, title: 'Namespaces: Ordnung im Distrikt', sourceId: '1.16', difficulty: 3, minutes: 20,
+  alert: 'RELAY-DISTRIKT · Drei Teams deployen in denselben Cluster. Jemand überschreibt „db“ – und das Staging-Backend spricht plötzlich mit der Produktionsdatenbank.',
+  briefing: 'Namespaces gruppieren Ressourcen im Cluster, trennen Namen und sind der Anker für Rechte und Kontingente. Du lernst Aufbau, DNS-Namen, den Umgang mit Namespaces in kubectl und ResourceQuotas – und wo die Grenzen der „Isolation“ liegen.',
+  concepts: [
+    { id: 'ns.basics', title: 'Namespaces: Gruppierung und Namensräume', skill: 'operations', summary: 'Namespaces gruppieren Ressourcen; Namen müssen nur innerhalb eines Namespace eindeutig sein. Vier Standard-Namespaces: default, kube-node-lease, kube-public, kube-system. Nicht alles ist namespace-gebunden (z. B. Nodes, PersistentVolumes).' },
+    { id: 'ns.dns', title: 'Service-DNS über Namespaces', skill: 'networking', summary: 'Jeder Service erhält einen DNS-Eintrag `<service>.<namespace>.svc.cluster.local`. Der Kurzname löst im eigenen Namespace auf; für andere Namespaces braucht man `service.namespace` bzw. den FQDN.' },
+    { id: 'ns.cli', title: 'Namespaces mit kubectl nutzen', skill: 'operations', summary: '`-n/--namespace` wählt den Namespace; `metadata.namespace` legt ihn im Manifest fest; `kubectl config set-context --current --namespace=dev` ändert den Standard; `-A` zeigt alle.' },
+    { id: 'ns.quota', title: 'ResourceQuota pro Namespace', skill: 'scheduling', summary: 'Eine ResourceQuota begrenzt, was ein Namespace insgesamt verbrauchen darf (z. B. Pods, Requests/Limits für CPU und Speicher). Überschreitungen werden abgelehnt.' },
+  ],
+  theory: [
+    {
+      title: 'Was Namespaces sind – und was nicht', level: 'basics',
+      blocks: [
+        { t: 'callout', kind: 'why', title: 'Das Problem', md: 'In einem gemeinsam genutzten Cluster kollidieren Namen („db“, „api“) und Zuständigkeiten. **Namespaces** gruppieren Ressourcen: Ein Name muss nur **innerhalb** seines Namespace eindeutig sein. So können `dev`, `qa` und `prod` dieselbe Konfiguration nutzen, ohne sich zu stören.' },
+        { t: 'compare', head: ['Namespace', 'Zweck'], rows: [
+          ['`default`', 'Standard, wenn nichts angegeben ist – damit du ohne eigenen Namespace starten kannst'],
+          ['`kube-node-lease`', 'Lease-Objekte der Nodes: Heartbeats des kubelet, damit der Control Plane Node-Ausfälle erkennt'],
+          ['`kube-public`', 'Von allen Clients lesbar (auch unauthentifiziert) – öffentlich ist Konvention, nicht Pflicht'],
+          ['`kube-system`', 'Objekte, die das Kubernetes-System selbst anlegt (CoreDNS, kube-proxy, Control-Plane-Pods …)'],
+        ] },
+        { t: 'text', md: '**Nicht alle** Objekte liegen in einem Namespace: **Nodes** und **PersistentVolumes** sind clusterweit, ebenso die Namespaces selbst. Mit `kubectl api-resources --namespaced=false` lässt sich das nachsehen.' },
+        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: 'Namespaces **trennen Namen und gruppieren Ressourcen** – sie sind **keine Netzwerk- oder Sicherheitsgrenze**. Standardmäßig kann ein Pod in `dev` einen Service in `prod` erreichen. Isolation entsteht erst durch **RBAC** (Rechte pro Namespace), **NetworkPolicies** (Sektor 14) und **Quotas**. Für harte Mandantentrennung genügt ein Namespace allein nicht.' },
+        { t: 'callout', kind: 'best', title: 'Verwendung', md: 'Typisch: ein Namespace pro Umgebung (`dev`/`qa`/`prod`) oder pro Team/Anwendung. In Kombination mit **RBAC** erhalten Nutzer oder Gruppen Rechte nur in ihrem Namespace; mit **ResourceQuotas** bekommt jeder Namespace ein festes Kontingent.' },
+      ],
+    },
+    {
+      title: 'DNS und Namespaces', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Jeder Service erhält einen DNS-Eintrag der Form **`service-name.namespace-name.svc.cluster.local`**, z. B. `db-service.dev.svc.cluster.local`. Ein Pod, der nur `db-service` aufruft, landet beim Service **im eigenen Namespace**. Praktisch: Dieselbe Konfiguration funktioniert in `dev`, `qa` und `prod` und spricht jeweils die lokale Datenbank an.' },
+        { t: 'diagram', id: 'ns-dns', caption: 'Wähle den Namespace des Aufrufers und den verwendeten Namen.' },
+        { t: 'text', md: 'Für Zugriffe **über Namespace-Grenzen** brauchst du mindestens `service.namespace` oder den vollen Namen (FQDN). Weil Namespace-Namen Teil dieser DNS-Namen sind, müssen sie gültige **RFC-1123-DNS-Labels** sein: Kleinbuchstaben, Ziffern und `-`.' },
+        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: '`cluster.local` ist die **Standard**-Clusterdomain; sie lässt sich bei der Cluster-Einrichtung ändern. In der Quelle folgt der Satz über RFC-1123 mit „As a result“ – die Logik ist umgekehrt: *Weil* Namespace-Namen in DNS-Namen vorkommen, müssen sie DNS-Labels sein. Konkret heißt das: `--namespace=Kube-system` (mit großem K) wäre ungültig – richtig ist `kube-system`.' },
+      ],
+    },
+    {
+      title: 'Namespaces in kubectl', level: 'basics',
+      blocks: [
+        { t: 'code', lang: 'bash', code: 'kubectl get pods                           # nur Namespace "default" (bzw. Kontext-Standard)\nkubectl get pods --namespace=kube-system   # oder: -n kube-system\nkubectl get pods --all-namespaces          # oder: -A\nkubectl create namespace dev               # oder: kubectl create -f namespace-dev.yaml\nkubectl run example-pod --image=nginx -n dev\nkubectl config set-context --current --namespace=dev   # Standard-Namespace dauerhaft ändern' },
+        { t: 'code', lang: 'yaml', caption: 'Namespace im Manifest festlegen', code: 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: myapp-prod\n  namespace: dev   # hier festgelegt' },
+        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: 'Die Quelle zeigt `kubectl1 config set-context …` (Tippfehler: `kubectl`), und `kubectl run example-pod --namespace=dev` **ohne `--image`**, was fehlschlägt. Außerdem: `--current` bei `set-context` bezieht sich auf den aktuellen Kontext – die Quelle ersetzt das durch `$(kubectl config current-context)`, beides ist möglich. Im Manifest festgelegte Namespaces haben den Vorteil, dass die Datei überall gleich wirkt; ein abweichendes `-n` führt zu einem Fehler.' },
+        { t: 'diagram', id: 'kubectl-lab', variant: 'empty', caption: 'Probiere `kubectl create namespace dev`, `kubectl create deployment web --image=nginx -n dev`, `kubectl get pods -n dev`, `kubectl get pods -A`.' },
+      ],
+    },
+    {
+      title: 'ResourceQuota', level: 'advanced',
+      blocks: [
+        { t: 'code', lang: 'yaml', caption: 'compute-quota.yml', code: 'apiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: compute-quota\n  namespace: dev\nspec:\n  hard:\n    pods: "10"\n    requests.cpu: "4"\n    requests.memory: 5Gi\n    limits.cpu: "10"\n    limits.memory: 10Gi' },
+        { t: 'text', md: 'Eine ResourceQuota begrenzt die **Summe** des Verbrauchs im Namespace. Wird sie überschritten, **lehnt die API die Erstellung weiterer Objekte ab** (`Forbidden: exceeded quota`). Bei einem Deployment bedeutet das: Das ReplicaSet kann nicht alle Pods anlegen, und `READY` bleibt unter dem Soll (z. B. `3/5`).' },
+        { t: 'callout', kind: 'pitfall', title: 'Requests und Limits nötig', md: 'Gibt es eine Quota auf `requests.cpu`/`limits.cpu` (oder Speicher), **muss jeder Pod** dafür Werte angeben – sonst wird er abgelehnt (es sei denn, eine **LimitRange** setzt Standardwerte). Mehr zu Requests/Limits in Sektor 06.' },
+        { t: 'code', lang: 'bash', code: 'kubectl create -f compute-quota.yml\nkubectl get resourcequota -n dev\nkubectl describe resourcequota compute-quota -n dev' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm34-c1', kind: 'classify', concepts: ['ns.basics'],
+      prompt: 'Welche Objekte liegen in einem Namespace – und welche sind clusterweit?',
+      categories: ['Namespace-gebunden', 'Clusterweit'],
+      items: [
+        { text: 'Pod', cat: 0, why: 'Pods gehören immer zu einem Namespace.' },
+        { text: 'Service', cat: 0, why: 'Services sind namespace-gebunden (und haben darum Namespace-DNS-Namen).' },
+        { text: 'Deployment', cat: 0, why: 'Ebenfalls namespace-gebunden.' },
+        { text: 'ResourceQuota', cat: 0, why: 'Gilt für genau einen Namespace.' },
+        { text: 'Node', cat: 1, why: 'Nodes sind clusterweit.' },
+        { text: 'PersistentVolume', cat: 1, why: 'PVs sind clusterweit (PVCs dagegen nicht).' },
+        { text: 'Namespace selbst', cat: 1, why: 'Namespaces liegen nicht in Namespaces.' },
+      ],
+      hint: 'Nodes und PersistentVolumes nennt die Quelle ausdrücklich als Ausnahmen.',
+      explain: 'Arbeitslasten, Services und Quotas sind namespace-gebunden; Nodes, PVs und Namespaces sind clusterweit.',
+    },
+    {
+      id: 'm34-c2', kind: 'lab', concepts: ['ns.cli', 'ns.basics'],
+      prompt: 'Lege den Namespace `dev` an und starte darin das Deployment `web` (nginx, 2 Replikas). Kontrolliere mit `kubectl get pods -n dev`, dass die Pods dort laufen – und mit `kubectl get pods`, dass sie im Namespace `default` **nicht** auftauchen.',
+      seed: {},
+      goals: [
+        { text: 'Namespace `dev` existiert', goal: { t: 'ns', name: 'dev' } },
+        { text: 'Deployment `web` mit 2 Replikas läuft im Namespace `dev`', goal: { t: 'deploy', name: 'web', image: 'nginx', replicas: 2, ns: 'dev' } },
+        { text: 'Im Namespace `default` gibt es kein Deployment `web`', goal: { t: 'noDeploy', name: 'web' } },
+      ],
+      solution: ['kubectl create namespace dev', 'kubectl create deployment web --image=nginx --replicas=2 -n dev', 'kubectl get pods -n dev', 'kubectl get pods'],
+      hint: 'Erst den Namespace anlegen, dann bei `create deployment` `-n dev` angeben.',
+      explain: 'Ohne `-n` landen Objekte im aktuellen Kontext-Namespace (`default`). Mit `-n dev` entstehen sie im Namespace `dev`.',
+    },
+    {
+      id: 'm34-c3', kind: 'lab', concepts: ['ns.cli'],
+      prompt: 'Du arbeitest den ganzen Tag im Namespace `dev`. Statt überall `-n dev` zu tippen, soll `kubectl get pods` standardmäßig `dev` zeigen. Ändere den Kontext dauerhaft (`kubectl config set-context --current --namespace=dev`) und prüfe mit `kubectl get pods`.',
+      seed: { namespaces: ['dev'], deployments: [{ name: 'web', image: 'nginx', replicas: 2, ns: 'dev' }] },
+      goals: [
+        { text: 'Der Standard-Namespace des Kontexts ist `dev`', goal: { t: 'ctx', ns: 'dev' } },
+        { text: 'Du hast danach `kubectl get pods` ausgeführt', goal: { t: 'ran', re: '^kubectl get pods$' } },
+      ],
+      solution: ['kubectl config set-context --current --namespace=dev', 'kubectl get pods'],
+      hint: '`kubectl config set-context --current --namespace=NAME`.',
+      explain: 'Der Kontext speichert den Standard-Namespace in der kubeconfig; ab jetzt wirkt er für alle Befehle ohne `-n`.',
+    },
+    {
+      id: 'm34-c4', kind: 'terminal', concepts: ['ns.cli', 'ns.basics'],
+      prompt: 'Du suchst einen verschwundenen Pod und weißt nicht, in welchem Namespace er liegt. Liste die Pods **aller Namespaces** auf.',
+      accept: ['^kubectl get pods? (-A|--all-namespaces)$', '^kubectl get po (-A|--all-namespaces)$', '^kubectl (-A|--all-namespaces) get pods?$'],
+      example: 'kubectl get pods -A',
+      output: 'NAMESPACE     NAME                         READY   STATUS    RESTARTS   AGE\ndev           web-6d4cf56db6-abc12         1/1     Running   0          5m\nkube-system   coredns-5dd5756b68-x7k2p     1/1     Running   0          2d\nprod          shop-7f8b9c5d4-qwe45         1/1     Running   0          1h',
+      near: [{ re: '^kubectl get pods?$', msg: 'Ohne Angabe zeigt kubectl nur den aktuellen Namespace (meist `default`).' }, { re: '--namespace[= ]all', msg: 'Es gibt keinen Namespace namens „all“. Das Flag heißt `--all-namespaces` bzw. `-A`.' }],
+      hint: 'Kurzform `-A`.',
+      explain: '`kubectl get pods -A` (= `--all-namespaces`) listet Pods aus allen Namespaces mit zusätzlicher NAMESPACE-Spalte.',
+    },
+    {
+      id: 'm34-c5', kind: 'yaml', concepts: ['ns.quota'],
+      prompt: 'Diese Quota für den Namespace `dev` wird abgelehnt. Finde die drei Fehler.',
+      code: 'apiVersion: apps/v1\nkind: ResourceQuotas\nmetadata:\n  name: compute-quota\n  namespace: dev\nspec:\n  limit:\n    pods: "10"\n    requests.cpu: "4"',
+      bugs: [
+        { line: 1, why: 'ResourceQuota gehört zur Core-Gruppe: `apiVersion: v1`.', fixes: ['apiVersion: apps/v1', 'apiVersion: v1', 'apiVersion: quota/v1'], fix: 1 },
+        { line: 2, why: 'Der Typ heißt `ResourceQuota` (Singular).', fixes: ['kind: ResourceQuotas', 'kind: ResourceQuota', 'kind: Quota'], fix: 1 },
+        { line: 7, why: 'Das Feld für die Obergrenzen heißt `hard`.', fixes: ['  limit:', '  hard:', '  max:'], fix: 1 },
+      ],
+      hint: 'API-Gruppe, Typname, Feldname unter `spec`.',
+      explain: '`v1`, `kind: ResourceQuota`, `spec.hard` – so definiert man Obergrenzen pro Namespace.',
+    },
+    {
+      id: 'm34-c6', kind: 'lab', concepts: ['ns.quota', 'ns.cli', 'rs.selfheal'],
+      prompt: 'Im Namespace `dev` begrenzt die Quota `dev-quota` auf 3 Pods. Das Deployment `web` (aktuell 2 Pods) soll auf **5 Replikas** wachsen. Skaliere (`kubectl scale … -n dev`), prüfe mit `kubectl get deployment -n dev` und `kubectl describe quota -n dev`, warum nur 3 laufen – und ersetze dann die Quota durch eine mit `--hard=pods=6` (`kubectl delete quota …`, `kubectl create quota …`).',
+      seed: { namespaces: ['dev'], deployments: [{ name: 'web', image: 'nginx', replicas: 2, ns: 'dev' }], quotas: [{ name: 'dev-quota', ns: 'dev', pods: 3 }] },
+      goals: [
+        { text: 'Die Quota in `dev` erlaubt 6 Pods', goal: { t: 'quota', ns: 'dev', pods: 6 } },
+        { text: '`web` läuft in `dev` mit 5 Pods (Soll = Ist)', goal: { t: 'deploy', name: 'web', image: 'nginx', replicas: 5, ns: 'dev' } },
+      ],
+      solution: ['kubectl scale deployment web --replicas=5 -n dev', 'kubectl get deployment -n dev', 'kubectl describe quota dev-quota -n dev', 'kubectl delete quota dev-quota -n dev', 'kubectl create quota dev-quota --hard=pods=6 -n dev'],
+      hint: 'Nach dem Skalieren zeigt `get deployment` `3/5`. Die Ursache liefert `describe quota`.',
+      explain: 'Das ReplicaSet kann nur Pods bis zum Quota-Limit anlegen (3/5). Nach Anhebung der Quota gleicht der Controller automatisch an. In der Praxis würdest du die bestehende Quota bearbeiten (`kubectl edit`/`apply`) statt zu löschen.',
+    },
+    {
+      id: 'm34-c7', kind: 'fill', concepts: ['ns.dns', 'svc.clusterip'],
+      prompt: 'Ein Pod in `dev` muss die Datenbank im Namespace `prod` erreichen.',
+      template: 'Der Kurzname `db-service` löst im {0} Namespace auf. Für `prod` nutzt du mindestens {1}. Der volle Name lautet {2}.',
+      blanks: [
+        { options: ['eigenen', 'default-', 'kube-system-'], correct: 0, why: 'Der Kurzname gilt im Namespace des Aufrufers.' },
+        { options: ['db-service.prod', 'db-service-prod', 'prod.db-service'], correct: 0, why: 'Format: service.namespace.' },
+        { options: ['db-service.prod.svc.cluster.local', 'db-service.svc.prod.cluster', 'prod.svc.db-service.local'], correct: 0, why: 'FQDN: service.namespace.svc.cluster.local.' },
+      ],
+      hint: 'service · namespace · svc · cluster.local.',
+      explain: 'Kurzname = eigener Namespace; `service.namespace` oder FQDN für andere.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm34-q1', kind: 'choice', concepts: ['ns.dns', 'ns.basics'],
+      prompt: 'Eine Anwendung in `staging` ruft `http://db-service` auf – und landet bei der **Produktionsdatenbank**. Was ist die wahrscheinlichste Ursache?',
+      options: [
+        { text: 'Die Anwendung ruft `db-service.prod` (oder den FQDN) auf, nicht den Kurznamen – oder ein Kontextfehler leitet sie falsch.', why: '' },
+        { text: 'Kurznamen lösen immer im Namespace `prod` auf.', why: 'Kurznamen lösen im **eigenen** Namespace auf.' },
+        { text: 'Namespaces verhindern prinzipiell jeden Zugriff auf andere Namespaces.', why: 'Standardmäßig sind sie keine Netzwerkgrenze.' },
+        { text: 'Der Service-Typ muss LoadBalancer sein.', why: 'Der Typ hat damit nichts zu tun.' },
+      ],
+      correct: 0, hint: 'Kurzname = eigener Namespace. Was muss angegeben werden, um prod zu erreichen?', explain: 'Wer prod-Daten erreicht, hat explizit `.prod` angegeben (oder falsch konfiguriert). Standardmäßig blockiert nichts den Zugriff: dafür NetworkPolicies.',
+    },
+    {
+      id: 'm34-q2', kind: 'multi', concepts: ['ns.basics', 'ns.quota'],
+      prompt: 'Welche Aussagen sind korrekt?',
+      options: [
+        { text: 'Ressourcennamen müssen nur innerhalb eines Namespace eindeutig sein.', correct: true, why: 'Deshalb können `dev` und `prod` beide `db-service` haben.' },
+        { text: 'Ein Namespace ist allein eine vollwertige Sicherheits- und Netzwerkgrenze.', correct: false, why: 'Dafür braucht es RBAC und NetworkPolicies.' },
+        { text: 'Eine ResourceQuota kann die Pod-Anzahl in einem Namespace begrenzen.', correct: true, why: 'Z. B. `pods: "10"`.' },
+        { text: 'In `kube-node-lease` liegen Lease-Objekte, mit denen Nodes Heartbeats senden.', correct: true, why: 'So erkennt der Control Plane Node-Ausfälle.' },
+      ],
+      hint: 'Eine Aussage überschätzt Namespaces.',
+      explain: 'Namespaces = Namens- und Gruppierungsebene; Isolation braucht zusätzliche Mechanismen.',
+    },
+    {
+      id: 'm34-q3', kind: 'diagnose', concepts: ['ns.cli', 'ns.basics'],
+      prompt: 'Ein Kollege sagt: „Mein Deployment `web` ist weg!“ `kubectl get pods` zeigt nichts. Finde die Ursache.',
+      scenario: 'Du hast gestern im Namespace `dev` gearbeitet. Heute liefert `kubectl get pods`: „No resources found in default namespace.“',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl get pods', re: '^kubectl get pods?$', out: 'No resources found in default namespace.' },
+        { label: 'kubectl get pods -A', re: '^kubectl get pods? (-A|--all-namespaces)$', out: 'NAMESPACE     NAME                    READY   STATUS    AGE\ndev           web-6d4cf56db6-abc12    1/1     Running   1d\nkube-system   coredns-5dd5756b68-x7k  1/1     Running   2d', clue: true },
+        { label: 'kubectl get namespaces', re: '^kubectl get (namespaces?|ns)$', out: 'NAME              STATUS   AGE\ndefault           Active   2d\ndev               Active   1d\nkube-system       Active   2d', clue: true },
+        { label: 'kubectl config view --minify', re: '^kubectl config view( --minify)?$', out: 'contexts:\n- context:\n    cluster: minikube\n    namespace: default\n    user: minikube\n  name: minikube', clue: true },
+      ],
+      question: 'Was ist passiert?',
+      options: [
+        { text: 'Das Deployment läuft weiter im Namespace `dev`; der Kontext zeigt jetzt auf `default`, daher sieht `get pods` nichts.', why: '' },
+        { text: 'Das Deployment wurde automatisch gelöscht.', why: '`get pods -A` zeigt es noch im Namespace `dev`.' },
+        { text: 'Kubernetes hat die Pods auf einen anderen Cluster verschoben.', why: 'Das tut Kubernetes nicht.' },
+        { text: 'Der Namespace `dev` ist abgelaufen.', why: 'Namespaces laufen nicht ab; er ist `Active`.' },
+      ],
+      correct: 0, hint: 'Wo laufen die Pods wirklich? Welcher Namespace gilt aktuell?', explain: 'Ohne `-n` gilt der Kontext-Namespace. Mit `-A` oder `-n dev` findest du die Pods wieder.',
+    },
+  ],
+  reward: { xp: 150, credits: 45, item: 'Namensraum-Siegel', lore: 'Die Namen sortieren sich: dev, qa, prod – jeder Bereich mit eigenem Kontingent und eigener Adresse. Auf dem Tisch liegt noch ein schwarzer Umschlag: Das Relay-Netz wird angegriffen – etwas flutet die Services mit Verbindungen. Der Wächter des Distrikts erwacht.' },
+  summary: [
+    'Namespaces gruppieren Ressourcen und trennen Namen; sie sind **keine** Sicherheitsgrenze. Nodes und PVs sind clusterweit.',
+    'DNS: `service.namespace.svc.cluster.local`; Kurzname = eigener Namespace.',
+    'kubectl: `-n`, `-A`, `metadata.namespace`, `config set-context --current --namespace=…`. ResourceQuota begrenzt Pods/CPU/Speicher pro Namespace.',
+  ],
+}

@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
-  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns'
 
 export interface TheoryPage {
   title: string
@@ -84,18 +84,31 @@ export interface ScheduleTask extends TaskBase {
 }
 /** Deklarative Ziele für Labor-Aufgaben (gegen den simulierten Cluster geprüft) */
 export type LabGoal =
-  | { t: 'deploy'; name: string; image?: string; replicas?: number }
-  | { t: 'noDeploy'; name: string }
-  | { t: 'pods'; label: [string, string]; n: number }         // laufende Pods mit Label
+  | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
+  | { t: 'noDeploy'; name: string; ns?: string }
+  | { t: 'pods'; label: [string, string]; n: number; ns?: string }   // laufende Pods mit Label
   | { t: 'noPod'; name: string }                               // Pod mit exaktem Namen existiert nicht
   | { t: 'deleted'; n: number }                                // mindestens n Pods wurden gelöscht
   | { t: 'peak'; deploy: string; n: number }                   // Deployment hatte zeitweise >= n Replikate
   | { t: 'orphans'; n: number }                                // Pods ohne Besitzer (kein ReplicaSet)
   | { t: 'rsCount'; deploy: string; n: number }                // Anzahl ReplicaSets eines Deployments
   | { t: 'ran'; re: string }                                   // Befehl (Regex) wurde ausgeführt
+  | { t: 'svc'; name: string; type?: string; port?: number; targetPort?: number; nodePort?: number; ns?: string }
+  | { t: 'noSvc'; name: string; ns?: string }
+  | { t: 'endpoints'; svc: string; n: number; ns?: string }    // Anzahl Backend-Pods eines Service
+  | { t: 'ns'; name: string }                                  // Namespace existiert
+  | { t: 'noNs'; name: string }
+  | { t: 'ctx'; ns: string }                                   // aktueller Standard-Namespace des Kontexts
+  | { t: 'podsIn'; ns: string; n: number }                     // Anzahl laufender Pods im Namespace
+  | { t: 'quota'; ns: string; pods: number }                   // ResourceQuota mit Pod-Limit
+  | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 export interface LabSeed {
-  deployments?: { name: string; image: string; replicas: number }[]
-  barePods?: { name: string; image: string; labels?: Record<string, string> }[]
+  namespaces?: string[]
+  deployments?: { name: string; image: string; replicas: number; ns?: string; labels?: Record<string, string> }[]
+  barePods?: { name: string; image: string; labels?: Record<string, string>; ns?: string }[]
+  services?: { name: string; ns?: string; type?: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort?: number; nodePort?: number; selector: Record<string, string> }[]
+  quotas?: { name: string; ns: string; pods: number }[]
+  ctxNs?: string
   files?: Record<string, { text: string; kind: 'Deployment'; name: string; image: string; replicas: number }>
 }
 export interface LabTask extends TaskBase {
