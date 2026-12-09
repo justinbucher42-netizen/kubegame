@@ -77,8 +77,17 @@ export interface EnvSpec { name: string; value?: string; ref?: { kind: 'configMa
 export interface EnvFromSpec { kind: 'configMap' | 'secret'; name: string; prefix?: string; optional?: boolean }
 /** Volume mit ConfigMap/Secret, eingehängt in den ersten Container */
 export interface MountSpec { vol: string; path: string; kind: 'configMap' | 'secret'; src: string; optional?: boolean; subPath?: string; items?: { key: string; path: string }[] }
+/** Probe (liveness/readiness/startup) eines Containers; Zeiten in Sekunden mit den Kubernetes-Standardwerten */
+export interface ProbeSpec { kind: 'exec' | 'httpGet' | 'tcpSocket'; command?: string[]; path?: string; port?: string; delay: number; period: number; timeout: number; failure: number; success: number }
+export interface PMount { vol: string; path: string; readOnly?: boolean }
+/** Vollständige Beschreibung eines Containers (für Multi-Container-Pods, initContainers und Probes) */
+export interface CSpec { name: string; image: string; command?: string[]; args?: string[]; env: EnvSpec[]; envFrom: EnvFromSpec[]; cfg: MountSpec[]; mounts: PMount[]
+  ports: { name?: string; port: number }[]; live?: ProbeSpec; ready?: ProbeSpec; startup?: ProbeSpec
+  /** initContainer mit `restartPolicy: Always` (natives Sidecar) */ sidecar?: boolean }
 export interface PodSpec {
   nodeName?: string
+  /** Pod nutzt die Container-Laufzeit mit Zeitverlauf (mehrere Container, initContainers oder Probes) */
+  rich?: boolean; cs?: CSpec[]; ics?: CSpec[]; vols?: string[]
   /** env/envFrom/Mounts des ersten Containers sowie restartPolicy des Pods */
   env?: EnvSpec[]; envFrom?: EnvFromSpec[]; mounts?: MountSpec[]; restartPolicy?: string
   /** Summe der Requests aller Container (fehlen Requests, aber Limits sind gesetzt, gelten die Limits als Requests – wie im API-Server) */
@@ -133,6 +142,38 @@ function exprOf(y: Y): Expr {
   const m = asMap(y)
   return { key: str(m.key) ?? '', op: (str(m.operator) ?? 'In') as Expr['op'], values: asList(m.values).map(v => String(v)) }
 }
+function probeOf(y: YMap): ProbeSpec | undefined {
+  if (!Object.keys(y).length) return undefined
+  const n = (k: string, d: number) => { const v = y[k]; return typeof v === 'number' ? v : d }
+  const base = { delay: n('initialDelaySeconds', 0), period: n('periodSeconds', 10), timeout: n('timeoutSeconds', 1), failure: n('failureThreshold', 3), success: n('successThreshold', 1) }
+  const ex = asMap(y.exec), hg = asMap(y.httpGet), tc = asMap(y.tcpSocket)
+  if (Object.keys(ex).length) return { kind: 'exec', command: asList(ex.command).map(x => String(x)), ...base }
+  if (Object.keys(hg).length) return { kind: 'httpGet', path: str(hg.path) ?? '/', port: str(hg.port) ?? '80', ...base }
+  if (Object.keys(tc).length) return { kind: 'tcpSocket', port: str(tc.port) ?? '80', ...base }
+  return undefined
+}
+/** Container-Beschreibung aus YAML; `vols` sind die `volumes` des Pods */
+export function cspecOf(c: YMap, vols: YMap[]): CSpec {
+  const env = asList(c.env).map((e): EnvSpec => {
+    const m = asMap(e); const name = str(m.name) ?? ''; const vf = asMap(m.valueFrom); const cm = asMap(vf.configMapKeyRef); const sk = asMap(vf.secretKeyRef)
+    if (Object.keys(cm).length) return { name, ref: { kind: 'configMap', name: str(cm.name) ?? '', key: str(cm.key) ?? '', optional: cm.optional === true } }
+    if (Object.keys(sk).length) return { name, ref: { kind: 'secret', name: str(sk.name) ?? '', key: str(sk.key) ?? '', optional: sk.optional === true } }
+    return { name, value: str(m.value) ?? '' }
+  })
+  const envFrom = asList(c.envFrom).map((e): EnvFromSpec => { const m = asMap(e); const cm = asMap(m.configMapRef); const k = asMap(m.secretRef); const isCm = Object.keys(cm).length > 0; const r = isCm ? cm : k
+    return { kind: isCm ? 'configMap' : 'secret', name: str(r.name) ?? '', prefix: str(m.prefix), optional: r.optional === true } })
+  const cfg: MountSpec[] = []; const mounts: PMount[] = []
+  for (const vm of asList(c.volumeMounts).map(v => asMap(v))) {
+    const v = vols.find(x => str(x.name) === str(vm.name)); if (!v) continue
+    const path = (str(vm.mountPath) ?? '').replace(/\/$/, '')
+    const cm = asMap(v.configMap), k = asMap(v.secret); const isCm = Object.keys(cm).length > 0; const r = isCm ? cm : k
+    if (Object.keys(r).length) cfg.push({ vol: str(v.name) ?? '', path, kind: isCm ? 'configMap' : 'secret', src: str(isCm ? cm.name : k.secretName) ?? '', optional: r.optional === true, subPath: str(vm.subPath) })
+    else mounts.push({ vol: str(v.name) ?? '', path, readOnly: vm.readOnly === true })
+  }
+  const ports = asList(c.ports).map(p => { const m = asMap(p); return { name: str(m.name), port: Number(m.containerPort) } }).filter(p => Number.isFinite(p.port))
+  return { name: str(c.name) ?? '', image: str(c.image) ?? '', command: asList(c.command).map(x => String(x)), args: asList(c.args).map(x => String(x)), env, envFrom, cfg, mounts, ports,
+    live: probeOf(asMap(c.livenessProbe)), ready: probeOf(asMap(c.readinessProbe)), startup: probeOf(asMap(c.startupProbe)), sidecar: str(c.restartPolicy) === 'Always' || undefined }
+}
 /** Extrahiert die scheduling-relevanten Felder aus einer Pod-Spezifikation (`spec` eines Pods bzw. `spec.template.spec`). */
 export function specFromYaml(spec: YMap): PodSpec {
   const out: PodSpec = {}
@@ -163,6 +204,11 @@ export function specFromYaml(spec: YMap): PodSpec {
     if (mounts.length) out.mounts = mounts
   }
   const rp = str(spec.restartPolicy); if (rp) out.restartPolicy = rp
+  {
+    const vl = asList(spec.volumes).map(v => asMap(v)); const ic = asList(spec.initContainers).map(c => asMap(c))
+    const anyProbe = [...cs, ...ic].some(c => c.livenessProbe || c.readinessProbe || c.startupProbe)
+    if (cs.length > 1 || ic.length || anyProbe) { out.rich = true; out.cs = cs.map(c => cspecOf(c, vl)); out.ics = ic.map(c => cspecOf(c, vl)); out.vols = vl.map(v => str(v.name) ?? '') }
+  }
   if (cs.length) out.cnames = cs.map(c => ({ name: str(c.name) ?? '', image: str(c.image) ?? '' }))
   let rc = 0, rm = 0, lc: number | undefined, lm: number | undefined, withRes = 0
   for (const c of cs) {

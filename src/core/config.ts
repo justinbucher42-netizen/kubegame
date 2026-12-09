@@ -105,7 +105,17 @@ export function argvOf(def: ImageDef | undefined, command?: string[], args?: str
 export const expandK8s = (a: string, env: Record<string, string>) => a.replace(/\$\$|\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)/g, (m, n) => (m === '$$' ? '$' : n in env ? env[n] : m))
 
 // ---------- Mini-Shell ----------
-export interface RunResult { out: string[]; exit: number; forever: boolean; startErr?: string; argv: string[] }
+/** Dateiänderung eines Skripts zu einem Zeitpunkt (Sekunden nach Containerstart); `val: null` = gelöscht */
+export interface Fx { at: number; path: string; val: string | null }
+export interface RunResult { out: string[]; exit: number; forever: boolean; startErr?: string; argv: string[]
+  /** Laufzeit eines endlichen Programms in Sekunden (Summe der `sleep`s) */ dur?: number; fx?: Fx[] }
+/** Umgebung des Containers im Pod: DNS, Netzwerk (localhost/Service), Prozessliste – vom Pod-Simulator bereitgestellt */
+export interface Host {
+  dns?: (name: string) => { ip: string; fqdn: string } | null
+  net?: (host: string, port: number, path: string) => { ok: boolean; status?: number; body?: string; err?: string }
+  ps?: () => string[]
+}
+interface Cx { h?: Host; t: number; fx: Fx[]; self?: string }
 const SERVER_BINS = ['nginx', 'python', 'python3', 'node', 'java', 'httpd', 'mysqld', 'redis-server', 'flask']
 const BASE = (s: string) => s.split('/').pop() ?? s
 function words(s: string, env: Record<string, string>): string[] {
@@ -125,7 +135,15 @@ function words(s: string, env: Record<string, string>): string[] {
   if (cur || has) out.push(cur)
   return out
 }
-function exec1(w: string[], env: Record<string, string>, files: Record<string, string>, shell: boolean): RunResult {
+const put = (files: Record<string, string>, cx: Cx | undefined, path: string, val: string | null) => {
+  if (val === null) delete files[path]; else files[path] = val
+  cx?.fx.push({ at: cx.t, path, val })
+}
+function lookupUrl(u: string): { host: string; port: number; path: string } | null {
+  const m = /^(?:https?:\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/.exec(u); if (!m) return null
+  return { host: m[1], port: m[2] ? Number(m[2]) : u.startsWith('https') ? 443 : 80, path: m[3] ?? '/' }
+}
+function exec1(w: string[], env: Record<string, string>, files: Record<string, string>, shell: boolean, cx?: Cx): RunResult {
   const out: string[] = []; const base = BASE(w[0] ?? ''); const argv = w
   const done = (exit = 0, forever = false): RunResult => ({ out, exit, forever, argv })
   switch (base) {
@@ -137,7 +155,7 @@ function exec1(w: string[], env: Record<string, string>, files: Record<string, s
     case 'env': for (const k of Object.keys(env).sort()) out.push(`${k}=${env[k]}`); return done()
     case 'cat': {
       if (!w[1]) return done()
-      for (const p of w.slice(1)) { if (p in files) out.push(files[p]); else { out.push(`cat: ${p}: No such file or directory`); return done(1) } }
+      for (const p of w.slice(1)) { if (p in files) out.push(files[p].replace(/\n$/, '')); else { out.push(`cat: ${p}: No such file or directory`); return done(1) } }
       return done()
     }
     case 'ls': {
@@ -147,17 +165,65 @@ function exec1(w: string[], env: Record<string, string>, files: Record<string, s
       out.push([...new Set(names)].sort().join('  ')); return done()
     }
     case 'hostname': out.push(env.HOSTNAME ?? 'localhost'); return done()
-    case 'true': return done()
+    case 'true': case ':': return done()
     case 'false': return done(1)
     case 'date': out.push('Sun Jan  1 10:00:00 UTC 2024'); return done()
     case 'sleep': {
       if (w.length < 2) { out.push("sleep: missing operand\nTry 'sleep --help' for more information."); return done(1) }
       const n = Number(w[1])
       if (!Number.isFinite(n) || n < 0) { out.push(`sleep: invalid time interval '${w[1]}'\nTry 'sleep --help' for more information.`); return done(1) }
+      if (cx) cx.t += n
       return done(0, n >= 60)
     }
+    case 'touch': for (const p of w.slice(1).filter(a => !a.startsWith('-'))) if (!(p in files)) put(files, cx, p, ''); return done()
+    case 'rm': {
+      const force = w.some(a => /^-[a-z]*f/.test(a)); let code = 0
+      for (const p of w.slice(1).filter(a => !a.startsWith('-'))) { if (p in files) put(files, cx, p, null); else if (!force) { out.push(`rm: can't remove '${p}': No such file or directory`); code = 1 } }
+      return done(code)
+    }
+    case 'mkdir': return done()
+    case 'test': case '[': {
+      const a = w.filter(x => x !== ']').slice(1)
+      if ((a[0] === '-f' || a[0] === '-e') && a[1]) return done(a[1] in files ? 0 : 1)
+      if (a[0] === '-s' && a[1]) return done(files[a[1]] ? 0 : 1)
+      if (a[0] === '-z') return done(a[1] ? 1 : 0)
+      if (a[0] === '-n') return done(a[1] ? 0 : 1)
+      if (a.length === 3 && a[1] === '=') return done(a[0] === a[2] ? 0 : 1)
+      return done(a.length ? 0 : 1)
+    }
+    case 'tail': {
+      let n = 10; let f = false; let strict = true; const paths: string[] = []
+      for (let i = 1; i < w.length; i++) { const a = w[i]; if (a === '-f') f = true; else if (a === '-F') { f = true; strict = false } else if (a === '-n') n = Number(w[++i]); else if (/^-\d+$/.test(a)) n = Number(a.slice(1)); else paths.push(a) }
+      const p = paths[0]
+      if (!p || !(p in files)) { if (f && !strict) return done(0, true); out.push(`tail: can't open '${p ?? ''}': No such file or directory`); return done(1) }
+      const lines = files[p].split('\n'); if (lines[lines.length - 1] === '') lines.pop()
+      out.push(...lines.slice(-n)); return done(0, f)
+    }
+    case 'grep': {
+      const fl = w.slice(1).filter(a => a.startsWith('-')); const pos = w.slice(1).filter(a => !a.startsWith('-'))
+      const [pat, f] = pos; if (pat === undefined) return done(2)
+      if (f === undefined) return done(1)
+      if (!(f in files)) { out.push(`grep: ${f}: No such file or directory`); return done(2) }
+      return grepLines(files[f].split('\n'), pat, fl, out, done)
+    }
+    case 'nslookup': {
+      const n = w[1]; const hit = n ? cx?.h?.dns?.(n) : null
+      const hdr = 'Server:    10.96.0.10\nAddress 1: 10.96.0.10 kube-dns.kube-system.svc.cluster.local\n'
+      if (!hit) { out.push(`${hdr}\nnslookup: can't resolve '${n ?? ''}'`); return done(1) }
+      out.push(`${hdr}\nName:      ${n}\nAddress 1: ${hit.ip} ${hit.fqdn}`); return done()
+    }
+    case 'wget': case 'curl': {
+      const u = w.slice(1).find(a => !a.startsWith('-') && a !== '-'); const q = u ? lookupUrl(u) : null
+      if (!q) { out.push(base === 'wget' ? 'wget: bad address' : 'curl: (3) URL rejected'); return done(base === 'wget' ? 1 : 3) }
+      const r = cx?.h?.net?.(q.host, q.port, q.path) ?? { ok: false, err: 'refused' }
+      if (!r.ok) { out.push(base === 'wget' ? `wget: can't connect to remote host (${q.host === 'localhost' ? '127.0.0.1' : q.host}): Connection refused` : `curl: (7) Failed to connect to ${q.host} port ${q.port} after 0 ms: Connection refused`); return done(base === 'wget' ? 1 : 7) }
+      if ((r.status ?? 200) >= 400) { if (base === 'wget') { out.push(`wget: server returned error: HTTP/1.1 ${r.status} ${r.status === 404 ? 'Not Found' : 'Internal Server Error'}`); return done(1) } if (w.includes('-f') || w.includes('--fail')) { out.push(`curl: (22) The requested URL returned error: ${r.status}`); return done(22) } }
+      if (r.body !== undefined && r.body !== '') out.push(r.body); return done()
+    }
+    case 'ps': { const own = cx?.self ? [`   99 root      0:00 ${cx.self}`] : []; out.push('PID   USER     TIME  COMMAND', ...(cx?.h?.ps?.() ?? []), ...own); return done() }
+    case 'exit': return done(Number(w[1] ?? 0))
     case 'sh': case 'bash': {
-      if (w[1] === '-c') return shell1(w.slice(2).join(' '), env, files)
+      if (w[1] === '-c') return shell1(w.slice(2).join(' '), env, files, cx)
       return done(0)      // ohne Terminal beendet sich die Shell sofort
     }
   }
@@ -165,36 +231,88 @@ function exec1(w: string[], env: Record<string, string>, files: Record<string, s
   if (shell) { out.push(`sh: 1: ${w[0]}: not found`); return done(127) }
   return { out, exit: 128, forever: false, argv, startErr: `exec: "${w[0]}": executable file not found in $PATH` }
 }
-export function shell1(script: string, env: Record<string, string>, files: Record<string, string>): RunResult {
+function grepLines(lines: string[], pat: string, fl: string[], out: string[], done: (e?: number, f?: boolean) => RunResult): RunResult {
+  let re: RegExp; try { re = new RegExp(pat, fl.includes('-i') ? 'i' : '') } catch { re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }
+  const inv = fl.includes('-v'); const hit = lines.filter(l => l !== '' && re.test(l) !== inv)
+  if (fl.includes('-c')) out.push(String(hit.length)); else if (!fl.includes('-q')) out.push(...hit)
+  return done(hit.length ? 0 : 1)
+}
+/** Eine Anweisung mit Pipe (`a | grep x`) und Umleitung (`> f`, `>> f`). */
+function stmt(part: string, env: Record<string, string>, files: Record<string, string>, cx?: Cx): RunResult {
+  let cmd = part.trim(); let redir: { app: boolean; path: string } | null = null
+  const rm = /^(.*?)\s*(>>|>)\s*([^\s>|]+)\s*$/.exec(cmd); if (rm) { cmd = rm[1]; redir = { app: rm[2] === '>>', path: rm[3] } }
+  const segs = cmd.split(/\s+\|\s+/)
+  let r: RunResult
+  if (segs.length > 1) {
+    const first = words(segs[0], env)
+    const grepSeg = words(segs[1], env)
+    if (BASE(first[0] ?? '') === 'ps' && BASE(grepSeg[0] ?? '') === 'grep') {
+      // `ps | grep X` findet sich selbst: der grep-Prozess steht in der Prozessliste
+      const saved = cx?.h; const ps = ['PID   USER     TIME  COMMAND', ...(saved?.ps?.() ?? []), `   98 root      0:00 sh -c ${cmd}`, `   99 root      0:00 ${segs[1]}`]
+      const o: string[] = []; const pos = grepSeg.slice(1).filter(a => !a.startsWith('-')); const fl = grepSeg.slice(1).filter(a => a.startsWith('-'))
+      r = grepLines(ps, pos[0] ?? '', fl, o, (e = 0) => ({ out: o, exit: e, forever: false, argv: grepSeg }))
+    } else {
+      r = exec1(first, env, files, true, cx)
+      for (const sg of segs.slice(1)) {
+        const g = words(sg, env); const o: string[] = []; const lines = r.out.flatMap(x => x.split('\n'))
+        if (BASE(g[0] ?? '') === 'grep') { const pos = g.slice(1).filter(a => !a.startsWith('-')); r = grepLines(lines, pos[0] ?? '', g.slice(1).filter(a => a.startsWith('-')), o, (e = 0) => ({ out: o, exit: e, forever: false, argv: g })) }
+        else if (BASE(g[0] ?? '') === 'wc' && g.includes('-l')) r = { out: [String(lines.filter(l => l !== '').length)], exit: 0, forever: false, argv: g }
+        else r = { out: [`sh: 1: ${g[0]}: not found`], exit: 127, forever: false, argv: g }
+      }
+    }
+  } else { const w = words(cmd, env); r = w.length ? exec1(w, env, files, true, cx) : { out: [], exit: 0, forever: false, argv: [] } }
+  if (redir) { const txt = r.out.join('\n') + (r.out.length ? '\n' : ''); put(files, cx, redir.path, redir.app ? (files[redir.path] ?? '') + txt : txt); return { ...r, out: [] } }
+  return r
+}
+const LOOP = /\b(until|while)\s+(.+?)\s*;\s*do\s+(.+?)\s*;?\s*done\b/s
+export function shell1(script: string, env: Record<string, string>, files: Record<string, string>, cx?: Cx): RunResult {
+  const c = cx ?? { t: 0, fx: [] }
+  const argv = ['sh', '-c', script]
+  const fin = (out: string[], exit: number, forever: boolean): RunResult => ({ out, exit, forever, argv, dur: c.t, fx: c.fx })
+  const lm = LOOP.exec(script)
+  if (lm) {
+    const pre = script.slice(0, lm.index).replace(/[;\s]+$/, ''); const post = script.slice(lm.index + lm[0].length).replace(/^[;\s]+/, '')
+    const out: string[] = []
+    if (pre) { const r = shell1(pre, env, files, c); out.push(...r.out); if (r.forever) return fin(out, 0, true) }
+    const cond = stmt(lm[2], env, files, c)
+    if (lm[1] === 'until') {
+      out.push(...cond.out)
+      if (cond.exit !== 0) { const b = shell1(lm[3], env, files, c); out.push(...b.out); return fin(out, 0, true) }
+    } else if (cond.exit === 0) { const b = shell1(lm[3], env, files, c); out.push(...b.out); return fin(out, 0, true) }
+    if (post) { const r = shell1(post, env, files, c); return { ...r, out: [...out, ...r.out], argv } }
+    return fin(out, 0, false)
+  }
   const out: string[] = []; let exit = 0; let skip = false
   const toks = script.split(/(\s*(?:;|&&|\n)\s*)/)
   for (let i = 0; i < toks.length; i += 2) {
     const part = toks[i]; const sepBefore = i > 0 ? toks[i - 1] : ''
     if (sepBefore.includes('&&') && exit !== 0) skip = true; else if (!sepBefore.includes('&&')) skip = false
     if (skip) continue
-    const w = words(part, env); if (!w.length) continue
-    const r = exec1(w, env, files, true)
+    if (!words(part, env).length) continue
+    if (BASE(words(part, env)[0]) === 'exit') { exit = Number(words(part, env)[1] ?? exit); return fin(out, exit, false) }
+    const r = stmt(part, env, files, c)
     out.push(...r.out); exit = r.exit
-    if (r.forever) return { out, exit: 0, forever: true, argv: ['sh', '-c', script] }
+    if (r.forever) return fin(out, 0, true)
   }
-  return { out, exit, forever: false, argv: ['sh', '-c', script] }
+  return fin(out, exit, false)
 }
 /** Startet den Container: `argv` (nach `$(VAR)`-Ersetzung) → Ausgabe, Exit-Code, Dauerläufer? */
-export function runContainer(def: ImageDef | undefined, command: string[] | undefined, args: string[] | undefined, env: Record<string, string>, files: Record<string, string>, name: string): RunResult {
+export function runContainer(def: ImageDef | undefined, command: string[] | undefined, args: string[] | undefined, env: Record<string, string>, files: Record<string, string>, name: string, h?: Host): RunResult {
   const argv = argvOf(def, command, args).map(a => expandK8s(a, env))
   if (!argv.length) return { out: [], exit: 0, forever: false, argv }
   const isApp = !!def?.entrypoint && argv[0] === def.entrypoint[0] && !!(def.server || def.reads || def.needs)
   if (isApp && def) {
     const miss = (def.needs ?? []).find(n => !env[n])
     if (miss) return { out: [`FATAL: required environment variable ${miss} is not set`], exit: 1, forever: false, argv }
-    const lines = [`[${name}] listening on :8080`, ...(def.reads ?? []).map(k => `[${name}] ${k}=${k in env ? env[k] : '(not set)'}`)]
+    const lines = [`[${name}] listening on :${def.http?.port ?? 8080}`, ...(def.reads ?? []).map(k => `[${name}] ${k}=${k in env ? env[k] : '(not set)'}`)]
     return { out: lines, exit: 0, forever: !!def.server, argv }
   }
-  const r = exec1(argv, env, files, false)
-  return { ...r, argv }
+  const cx: Cx = { h, t: 0, fx: [] }
+  const r = exec1(argv, env, files, false, cx)
+  return { ...r, argv, dur: r.dur ?? cx.t, fx: r.fx ?? cx.fx }
 }
 /** Befehl in laufendem Container (kubectl exec): wie die Mini-Shell, aber unbekannte Programme melden sich wie eine Shell. */
-export function execIn(w: string[], env: Record<string, string>, files: Record<string, string>): RunResult {
-  if (BASE(w[0] ?? '') === 'sh' || BASE(w[0] ?? '') === 'bash') return exec1(w, env, files, true)
-  return exec1(w, env, files, true)
+export function execIn(w: string[], env: Record<string, string>, files: Record<string, string>, h?: Host): RunResult {
+  const cx: Cx = { h, t: 0, fx: [] }
+  return exec1(w, env, files, true, cx)
 }

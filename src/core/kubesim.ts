@@ -5,11 +5,13 @@
  */
 import type { LabGoal, LabSeed, ImageDef } from './types'
 import { b64enc, b64dec, b64err, nameErr, keyErr, dumpObj, resolveEnv, mountFiles, runContainer, execIn, shell1, DEFAULT_IMAGES, type SCm, type SSecret, type CfgLookup } from './config'
+import { applyPods, ensureRt, richLogs, richExec, richFile, richOut, describeRich, validateContainers, containerNames, type RichRt } from './pods'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
 export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[]; /** läuft, ist aber nicht bereit (0/1) */ unready?: boolean
-  /** Umgebung des laufenden Containers (beim Start eingefroren), Ausgabe des Programms, vom Laufzeit-Simulator gesetzt */ env?: Record<string, string>; rtOut?: string; rtExit?: number; rt?: boolean; frozen?: boolean }
+  /** Umgebung des laufenden Containers (beim Start eingefroren), Ausgabe des Programms, vom Laufzeit-Simulator gesetzt */ env?: Record<string, string>; rtOut?: string; rtExit?: number; rt?: boolean; frozen?: boolean
+  /** Laufzeitzustand für Pods mit mehreren Containern/initContainers/Probes (siehe pods.ts) */ rich?: RichRt; rdy?: string }
 export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; cpu: number; mem: number; staticPath: string; manifests: Record<string, string> }
 export interface SRs { spec?: PodSpec; name: string; ns: string; deploy: string | null; image: string; replicas: number; selector: Record<string, string>; labels: Record<string, string>; created: number }
 export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number; spec?: PodSpec; /** Last-applied-configuration (nur gesetzt durch apply bzw. create --save-config) */ applied?: { image: string; replicas?: number }
@@ -314,7 +316,7 @@ const imageDef = (st: SimState, image: string) => st.images[baseName(image)]
 function applyConfig(st: SimState) {
   const L = cfgLookup(st)
   for (const p of st.pods) {
-    if (p.frozen) continue
+    if (p.frozen || p.spec?.rich) continue
     if (p.rt) { p.status = undefined; p.rt = false }
     if (p.pending || p.static || p.status || !p.spec) continue
     const sp = p.spec; const def = imageDef(st, p.image)
@@ -373,6 +375,7 @@ export function reconcile(st: SimState) {
   retryPending(st)
   applyHealth(st)
   applyConfig(st)
+  applyPods(st, { L: cfgLookup(st) })
 }
 
 function legacyLogs(st: SimState, p: SPod, ns: string): string {
@@ -444,7 +447,7 @@ export interface Result { out: string; err?: boolean; /** `echo` ohne -n: hängt
 
 const TOP_OK = ['apiVersion', 'kind', 'metadata', 'spec', 'status']
 const SPEC_OK = ['containers', 'initContainers', 'nodeName', 'nodeSelector', 'tolerations', 'affinity', 'restartPolicy', 'volumes', 'serviceAccountName', 'serviceAccount', 'priorityClassName', 'schedulerName', 'hostNetwork', 'terminationGracePeriodSeconds', 'imagePullSecrets', 'securityContext', 'dnsPolicy', 'topologySpreadConstraints']
-const CONT_OK = ['name', 'image', 'ports', 'env', 'envFrom', 'resources', 'command', 'args', 'volumeMounts', 'imagePullPolicy', 'livenessProbe', 'readinessProbe', 'startupProbe', 'securityContext', 'workingDir']
+const CONT_OK = ['restartPolicy', 'lifecycle', 'stdin', 'tty', 'terminationMessagePath', 'name', 'image', 'ports', 'env', 'envFrom', 'resources', 'command', 'args', 'volumeMounts', 'imagePullPolicy', 'livenessProbe', 'readinessProbe', 'startupProbe', 'securityContext', 'workingDir']
 /** Strenge Feldprüfung wie der API-Server („strict decoding“): unbekannte Felder werden abgelehnt. */
 function strictCheck(kind: string, doc: Record<string, unknown>, spec: Record<string, unknown> | null, verb: string, file: string): string | null {
   const bad = (field: string) => `Error from server (BadRequest): error when ${verb} "${file}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`
@@ -473,6 +476,7 @@ function podFromFile(st: SimState, f: NonNullable<LabSeed['files']>[string], fil
   const meta = asMap(doc.metadata as never); const spec = asMap(doc.spec as never)
   const strict = strictCheck('Pod', doc, spec, verb, file); if (strict) return { err: strict }
   const te = typeCheck(spec.containers, 'spec.containers', 'Pod', verb, file); if (te) return { err: te }
+  { const ve = validateContainers(spec, 'spec'); if (ve) return { err: `The Pod "${str(meta.name as never) ?? ''}" is invalid: ${ve}` } }
   const name = str(meta.name as never); if (!name) return { err: `error: error validating "${file}": metadata.name fehlt` }
   const c0 = asMap(asList(spec.containers as never)[0]); const image = str(c0.image as never)
   if (!image) return { err: `The Pod "${name}" is invalid: spec.containers: Required value` }
@@ -834,7 +838,8 @@ function runPipe(st: SimState, segs: string[]): Result {
   return cur
 }
 export function run(st: SimState, raw: string, piped = false): Result {
-  if (!piped) st.t += 9
+  { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); st.t += n; applyPods(st, { L: cfgLookup(st) }); return { out: `(Simulator: ${n} s vergangen)` } } }
+  if (!piped) { st.t += 9; applyPods(st, { L: cfgLookup(st) }) }
   const line = raw.trim().replace(/^\$\s*/, '')
   if (!piped) st.history.push(line)
   if (!line) return { out: '' }
@@ -910,7 +915,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
       if (!list.length && !sys) return { out: `No resources found in ${ns} namespace.` }
       const hdr = [...nsHdr, 'NAME', 'READY', 'STATUS', 'RESTARTS', 'AGE', ...(wide ? ['IP', 'NODE'] : []), ...labelCols.map(c => c.toUpperCase()), ...(showLabels ? ['LABELS'] : [])]
       const sysRows = sys ? SYSTEM.map(n => [...(all ? ['kube-system'] : []), n, '1/1', 'Running', '0', '2d', ...(wide ? ['10.244.0.2', 'minikube'] : [])]) : []
-      const usr = list.map(p => [...nsCol(p), p.name, p.pending || p.status || p.unready ? '0/1' : '1/1', p.status ?? (p.pending ? 'Pending' : 'Running'), String(p.restarts), age(st, p.created), ...(wide ? [p.pending ? '<none>' : p.ip, p.pending ? '<none>' : p.node] : []), ...labelCols.map(c => p.labels[c] ?? ''), ...(showLabels ? [lbl(p.labels)] : [])])
+      const usr = list.map(p => [...nsCol(p), p.name, p.rdy ?? (p.pending || p.status || p.unready ? '0/1' : '1/1'), p.status ?? (p.pending ? 'Pending' : 'Running'), String(p.restarts), age(st, p.created), ...(wide ? [p.pending ? '<none>' : p.ip, p.pending ? '<none>' : p.node] : []), ...labelCols.map(c => p.labels[c] ?? ''), ...(showLabels ? [lbl(p.labels)] : [])])
       return { out: table([hdr, ...usr, ...sysRows]) }
     }
     if ((kind === 'deployment' || kind === 'deploy') && /(^|\s)(-o|--output)(=|\s)?yaml(\s|$)/.test(rest.join(' '))) {
@@ -967,7 +972,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
       return { out: table([[...nsHdr, 'NAME', 'AGE', 'REQUEST'], ...l.map(q => [...nsCol(q), q.name, '1m', quotaLines(st, q).map(x => `${x[0]}: ${x[1]}/${x[2]}`).join(', ')])]) }
     }
     if (kind === 'all') {
-      const pods = inNs(st.pods).map(p => [`pod/${p.name}`, p.pending || p.status || p.unready ? '0/1' : '1/1', p.status ?? (p.pending ? 'Pending' : 'Running'), String(p.restarts), age(st, p.created)])
+      const pods = inNs(st.pods).map(p => [`pod/${p.name}`, p.rdy ?? (p.pending || p.status || p.unready ? '0/1' : '1/1'), p.status ?? (p.pending ? 'Pending' : 'Running'), String(p.restarts), age(st, p.created)])
       const parts: string[] = []
       if (pods.length) parts.push(table([['NAME', 'READY', 'STATUS', 'RESTARTS', 'AGE'], ...pods]))
       const svcs = inNs(st.svcs)
@@ -1045,7 +1050,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     const ex = st.deploys.find(d => d.name === pf.name && d.ns === dns)
     const saveCfg = rest.includes('--save-config')
     let strat: Strategy | undefined
-    if (cmd !== 'diff') { try { const y = asMap(parseYaml(f.text)); const te = typeCheck(asMap(asMap(asMap(y.spec).template).spec).containers, 'spec.template.spec.containers', 'Deployment', cmd === 'create' ? 'creating' : 'applying', fname); if (te) return { out: te, err: true }; const r = strategyOf(asMap(y.spec), pf.name); if (typeof r === 'string') return { out: r, err: true }; if (Object.keys(asMap(asMap(y.spec).strategy)).length) strat = r } catch { /* YAML-Fehler fängt der übrige Pfad */ } }
+    if (cmd !== 'diff') { try { const y = asMap(parseYaml(f.text)); const ve = validateContainers(asMap(asMap(asMap(y.spec).template).spec), 'spec.template.spec'); if (ve) return { out: `The Deployment "${str(asMap(y.metadata).name as never) ?? ''}" is invalid: ${ve}`, err: true }; const te = typeCheck(asMap(asMap(asMap(y.spec).template).spec).containers, 'spec.template.spec.containers', 'Deployment', cmd === 'create' ? 'creating' : 'applying', fname); if (te) return { out: te, err: true }; const r = strategyOf(asMap(y.spec), pf.name); if (typeof r === 'string') return { out: r, err: true }; if (Object.keys(asMap(asMap(y.spec).strategy)).length) strat = r } catch { /* YAML-Fehler fängt der übrige Pfad */ } }
     const recordNote = rest.some(a => a === '--record' || a === '--record=true') ? 'Flag --record has been deprecated, --record will be removed in the future\n' : ''
     const recordCause = recordNote ? `kubectl ${[cmd, ...rest.filter(a => !a.startsWith('--record'))].join(' ').replace(/ -f /, ' --filename=')} --record=true` : undefined
     if (cmd === 'diff') {
@@ -1358,6 +1363,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   if (cmd === 'describe' && (rest[0] === 'pod' || rest[0] === 'pods' || rest[0] === 'po')) {
     const p = st.pods.find(p => p.name === rest[1] && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${rest[1] ?? ''}" not found`, err: true }
     const o = p.owner ? `ReplicaSet/${p.owner}` : p.static ? `Node/${p.node}` : p.ds ? `DaemonSet/${p.ds}` : '<none>'
+    if (p.spec?.rich && p.rich && !p.pending) return { out: describeRich(st, p, { owner: p.owner ? `ReplicaSet/${p.owner}` : '<none>', sname: p.spec?.schedulerName ?? 'default-scheduler', nsel: Object.entries(p.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>', tols: 'node.kubernetes.io/not-ready:NoExecute op=Exists for 300s' }) }
     const cb = podCfgBlocks(p)
     const extraEv = st.events.filter(e => e.obj === `pod/${p.name}` && e.from === 'kubelet' && ['Failed', 'FailedMount', 'BackOff'].includes(e.reason))
     const sname = p.spec?.schedulerName ?? 'default-scheduler'
@@ -1399,6 +1405,18 @@ export function run(st: SimState, raw: string, piped = false): Result {
     } else { const n = t.replace(/^(pod|pods|po)\//, ''); const p = st.pods.find(p => p.name === n && p.ns === ns); if (!p) return { out: `Error from server (NotFound): pods "${n}" not found`, err: true }; pods = [p] }
     const outs: string[] = []
     for (const p of pods) {
+      if (p.spec?.rich && p.rich) {
+        const nm = containerNames(p); const all = [...nm.apps, ...nm.inits]
+        if (cflag && !all.includes(cflag)) return { out: `Error from server (BadRequest): container ${cflag} is not valid for pod ${p.name}`, err: true }
+        const chosen: (string | undefined)[] = allC ? all : [cflag]
+        for (const cn of chosen) {
+          const r = richLogs(st, p, cn, prev, { L: cfgLookup(st) }, (name, image) => logText(st, p, { name, image }, ns, prev)); if (r.err) return { out: r.out, err: true }
+          if (r.note && !notes.includes(r.note)) notes.push(r.note)
+          let txt = r.out; if (tail !== undefined && Number.isFinite(tail)) txt = txt.split('\n').slice(-tail).join('\n')
+          outs.push(prefix ? txt.split('\n').map(l => `[pod/${p.name}/${cn ?? nm.apps[0]}] ${l}`).join('\n') : txt)
+        }
+        continue
+      }
       const cs = containersOf(st, p)
       if (cflag && !cs.some(c => c.name === cflag)) return { out: `Error from server (BadRequest): container ${cflag} is not valid for pod ${p.name}`, err: true }
       let chosen = allC ? cs : cflag ? cs.filter(c => c.name === cflag) : [cs[0]]
@@ -1415,12 +1433,14 @@ export function run(st: SimState, raw: string, piped = false): Result {
     return { out: [...notes, ...outs].join('\n') }
   }
   if (cmd === 'exec') {
-    const i = rest.indexOf('--'); const pn = rest.find(a => !a.startsWith('-'))
+    const i = rest.indexOf('--'); let ecn: string | undefined; const pre = (i < 0 ? rest : rest.slice(0, i)).filter((a, k, arr) => { if (a === '-c' || a === '--container') return false; if (k > 0 && (arr[k - 1] === '-c' || arr[k - 1] === '--container')) { ecn = a; return false } if (a.startsWith('--container=')) { ecn = a.slice(12); return false } return true })
+    const pn = pre.find(a => !a.startsWith('-'))
     let p = st.pods.find(p => p.name === pn && p.ns === ns)
     if (!p && /^(deploy|deployment)\//.test(pn ?? '')) { const dn = pn!.split('/')[1]; if (!st.deploys.some(d => d.name === dn && d.ns === ns)) return { out: `Error from server (NotFound): deployments.apps "${dn}" not found`, err: true }; p = st.pods.find(x => x.ns === ns && rsOf(st, x)?.deploy === dn && isUp(x)) }
     if (!p) return { out: `Error from server (NotFound): pods "${pn ?? ''}" not found`, err: true }
     if (i < 0) return { out: 'error: you must specify at least one command for the container (nach `--`)', err: true }
     const c = rest.slice(i + 1).join(' ')
+    if (p.spec?.rich && p.rich) { const r = richExec(st, p, ecn, rest.slice(i + 1), { L: cfgLookup(st) }); return { out: [r.note, r.out].filter(Boolean).join('\n'), err: r.err, trail: r.trail } }
     if (p.status === 'Completed' || p.status === 'Error') return { out: `error: cannot exec into a container in a completed pod; current phase is ${p.status === 'Completed' ? 'Succeeded' : 'Failed'}`, err: true }
     if (p.status === 'CreateContainerConfigError' || p.status === 'ContainerCreating') return { out: `error: unable to upgrade connection: container not found ("${p.spec?.cnames?.[0]?.name ?? baseName(p.image)}")`, err: true }
     if (p.env && p.spec) {
@@ -1512,8 +1532,11 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
       if (g.value !== undefined) return (k === 'Secret' ? b64dec(o.data[g.key ?? ''] ?? '') : o.data[g.key ?? '']) === g.value
       return true }
     case 'podEnv': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.env); return !!p && g.key in p.env! && (g.value === undefined || p.env![g.key] === g.value) }
-    case 'podOut': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && p.rtOut !== undefined && new RegExp(g.re).test(p.rtOut) }
-    case 'podFile': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.spec); if (!p || !p.env) return false; const v = mountFiles(p.ns, p.spec!.mounts, cfgLookup(st))[g.path]; return v !== undefined && (g.value === undefined || v === g.value) }
+    case 'podReady': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && (p.rdy ?? (isUp(p) ? '1/1' : '0/1')) === g.ready }
+    case 'podRestarts': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); return !!p && (g.min === undefined || p.restarts >= g.min) && (g.max === undefined || p.restarts <= g.max) }
+    case 'podCs': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); const n = p ? containerNames(p) : null; return !!p && !!n && (p.spec?.cs ? n.apps.length : p.spec?.cnames?.length ?? 1) === g.containers && (g.inits === undefined || n.inits.length === g.inits) }
+    case 'podOut': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default')); if (p?.spec?.rich && p.rich) return new RegExp(g.re).test(richOut(st, p, g.container, { L: cfgLookup(st) })); return !!p && p.rtOut !== undefined && new RegExp(g.re).test(p.rtOut) }
+    case 'podFile': { const p = st.pods.find(p => (p.name === g.pod || p.name.startsWith(g.pod + '-')) && p.ns === (g.ns ?? 'default') && !!p.spec); if (p?.spec?.rich && p.rich) { const v = richFile(st, p, g.container, g.path, { L: cfgLookup(st) }); return v !== undefined && (g.value === undefined || v.trim() === g.value) } if (!p || !p.env) return false; const v = mountFiles(p.ns, p.spec!.mounts, cfgLookup(st))[g.path]; return v !== undefined && (g.value === undefined || v === g.value) }
     case 'exists': return g.kind === 'priorityclass' ? st.priorityClasses.some(c => c.name === g.name) : g.kind === 'limitrange' ? st.limitRanges.some(l => l.name === g.name && l.ns === (g.ns ?? 'default')) : g.kind === 'resourcequota' ? st.quotas.some(q => q.name === g.name && q.ns === (g.ns ?? 'default')) : st.daemonsets.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'noPodOn': return !st.pods.some(p => p.node === g.node && (!g.label || p.labels[g.label[0]] === g.label[1]))
     case 'nodeLabel': { const n = st.nodes.find(n => n.name === g.node); return !!n && (g.value === null ? n.labels[g.key] === undefined : n.labels[g.key] === g.value) }

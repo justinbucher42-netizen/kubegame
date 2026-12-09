@@ -119,14 +119,20 @@ export type LabGoal =
   | { t: 'exists'; kind: 'priorityclass' | 'limitrange' | 'resourcequota' | 'daemonset'; name: string; ns?: string }
   | { t: 'cfg'; kind: 'configmap' | 'secret'; name: string; ns?: string; key?: string; value?: string; has?: boolean }  // ConfigMap/Secret vorhanden (optional Schlüssel/Klartextwert); has:false = darf nicht existieren
   | { t: 'podEnv'; pod: string; key: string; value?: string; ns?: string }    // Umgebungsvariable im laufenden Container (value weggelassen: nur vorhanden)
-  | { t: 'podOut'; pod: string; re: string; ns?: string }                    // Log-Ausgabe des Containers passt auf RegExp
-  | { t: 'podFile'; pod: string; path: string; value?: string; ns?: string } // Datei im Container (z. B. aus ConfigMap-Volume)
+  | { t: 'podOut'; pod: string; re: string; container?: string; ns?: string }                    // Log-Ausgabe des Containers passt auf RegExp
+  | { t: 'podFile'; pod: string; path: string; value?: string; container?: string; ns?: string } // Datei im Container (z. B. aus ConfigMap-Volume)
+  | { t: 'podReady'; pod: string; ready: string; ns?: string }                // READY-Spalte (z. B. „2/2“)
+  | { t: 'podRestarts'; pod: string; min?: number; max?: number; ns?: string } // Neustarts (Summe der App-Container)
+  | { t: 'podCs'; pod: string; containers: number; inits?: number; ns?: string } // Anzahl Container / initContainers in der Spezifikation
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 /** Beschreibung eines Images für den Container-Laufzeit-Simulator (ENTRYPOINT/CMD und Verhalten der App) */
 export interface ImageDef { entrypoint?: string[]; cmd?: string[]
   /** Variablen, die die App beim Start ins Log schreibt */ reads?: string[]
   /** Pflicht-Variablen: fehlt eine, beendet sich die App mit Fehlercode 1 */ needs?: string[]
-  /** dauerhaft laufender Server (statt kurzlebigem Programm) */ server?: boolean }
+  /** dauerhaft laufender Server (statt kurzlebigem Programm) */ server?: boolean
+  /** HTTP-Dienst im Container: Port, Antworten je Pfad, Sekunden bis er lauscht, Ausfall der Pfade `breakPaths` (Standard `/healthz`) nach N Sekunden (Deadlock) */
+  http?: { port: number; routes?: Record<string, { status: number; body?: string }>; startDelay?: number; breakAfter?: number; breakPaths?: string[] }
+  /** weitere lauschende TCP-Ports */ tcp?: number[] }
 export interface LabSeed {
   /** ConfigMaps (`data` als Klartext) und Secrets (`data` als Klartext, der Simulator kodiert sie nach base64) */
   configMaps?: { name: string; ns?: string; data: Record<string, string> }[]
