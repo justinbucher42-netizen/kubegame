@@ -6,13 +6,14 @@
 import type { LabGoal, LabSeed, ImageDef } from './types'
 import { b64enc, b64dec, b64err, nameErr, keyErr, dumpObj, resolveEnv, mountFiles, runContainer, execIn, shell1, DEFAULT_IMAGES, type SCm, type SSecret, type CfgLookup } from './config'
 import { applyPods, promote, ensureRt, richLogs, richExec, richFile, richOut, describeRich, validateContainers, containerNames, type RichRt } from './pods'
+import { initOps, lifecycle, etcdWatch, kubectlOps, hostOps, needsNode, opsGoal, pdbApply, nodeStatus, nodeVersion, shownTaints, nodeOps, ETCD_MANIFEST, type OpsState, type SPdb, type Hooks } from './ops'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
 export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[]; /** läuft, ist aber nicht bereit (0/1) */ unready?: boolean
   /** Umgebung des laufenden Containers (beim Start eingefroren), Ausgabe des Programms, vom Laufzeit-Simulator gesetzt */ env?: Record<string, string>; rtOut?: string; rtExit?: number; rt?: boolean; frozen?: boolean
   /** Laufzeitzustand für Pods mit mehreren Containern/initContainers/Probes (siehe pods.ts) */ rich?: RichRt; rdy?: string }
-export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; cpu: number; mem: number; staticPath: string; manifests: Record<string, string> }
+export interface SNode { name: string; role: string; ip: string; labels: Record<string, string>; taints: Taint[]; unschedulable?: boolean; /** Kubelet meldet sich nicht mehr (Ausfall, Sektor 10) */ notReady?: boolean; cpu: number; mem: number; staticPath: string; manifests: Record<string, string> }
 export interface SRs { spec?: PodSpec; name: string; ns: string; deploy: string | null; image: string; replicas: number; selector: Record<string, string>; labels: Record<string, string>; created: number }
 export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number; spec?: PodSpec; /** Last-applied-configuration (nur gesetzt durch apply bzw. create --save-config) */ applied?: { image: string; replicas?: number }
   strategy?: Strategy; /** Revisionen (neueste zuletzt) */ revs?: { n: number; rs: string; image: string; spec?: PodSpec; cause?: string; lines?: string[] }[]; cause?: string; restart?: number; shown?: boolean }
@@ -29,6 +30,8 @@ export interface SimState {
   noScheduler: boolean
   deploys: SDeploy[]; rs: SRs[]; pods: SPod[]; svcs: SSvc[]; quotas: SQuota[]
   daemonsets: SDs[]; limitRanges: SLimitRange[]; priorityClasses: SPrio[]; events: SEvent[]
+  /** Sektor 10: PodDisruptionBudgets, Versionen/Pakete, etcd-Zustand */
+  pdbs: SPdb[]; ops: OpsState
   /** Shell-Kontext: Name des Nodes, auf dem man per `ssh` eingeloggt ist */
   host?: string
   deletedPods: number; peak: Record<string, number>; history: string[]; curlOk: string[]
@@ -70,8 +73,11 @@ export function newSim(seed: LabSeed = {}): SimState {
     nodes: seed.nodes ? seed.nodes.map((n, i) => mkNode(n.name, n.role ?? 'worker', i, n.labels, n.taints, n)) : [mkNode('minikube', 'control-plane', 0), mkNode('minikube-m02', 'worker', 1)],
     noScheduler: !!seed.noScheduler,
     cms: (seed.configMaps ?? []).map(c => ({ name: c.name, ns: c.ns ?? 'default', data: { ...c.data }, created: 0 })), secrets: (seed.secrets ?? []).map(c => ({ name: c.name, ns: c.ns ?? 'default', type: c.type ?? 'Opaque', data: Object.fromEntries(Object.entries(c.data).map(([k, v]) => [k, b64enc(v)])), created: 0 })), images: { ...DEFAULT_IMAGES, ...(seed.images ?? {}) },
-    deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: structuredClone(seed.files ?? {}), usage: seed.usage ?? {}, badImages: seed.badImages ?? [], strictTls: !!seed.strictKubeletTls, logSeed: seed.logs ?? {},
+    pdbs: [], ops: undefined as unknown as OpsState, deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: structuredClone(seed.files ?? {}), usage: seed.usage ?? {}, badImages: seed.badImages ?? [], strictTls: !!seed.strictKubeletTls, logSeed: seed.logs ?? {},
   }
+  st.ops = initOps(seed, st.nodes)
+  if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
+  for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
   for (const d of seed.deployments ?? []) { const ns = d.ns ?? 'default'; if (!st.namespaces.includes(ns)) st.namespaces.push(ns); st.deploys.push({ name: d.name, ns, image: d.image, container: baseName(d.image), replicas: d.replicas, labels: { ...(d.labels ?? { app: d.name }) }, created: 0 }) }
   for (const p of seed.barePods ?? []) { const ns = p.ns ?? 'default'; { const np: SPod = { name: p.name, ns, owner: null, node: '', image: p.image, labels: { ...(p.labels ?? { run: p.name }) }, ip: ip(st), created: 0, restarts: 0 }; st.pods.push(np); placePod(st, np) } }
@@ -515,6 +521,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   const verb = cmd === 'create' ? 'creating' : cmd === 'replace' ? 'replacing' : 'applying'
   const bad = (field: string) => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
   if (!name) return { out: `error: error validating "${fname}": metadata.name fehlt`, err: true }
+  if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
   if (kind === 'ConfigMap' || kind === 'Secret') return cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb)
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
   const exists = (has: boolean, plural: string, grp = '') => has && cmd === 'create' ? { out: `Error from server (AlreadyExists): error when creating "${fname}": ${plural}${grp} "${name}" already exists`, err: true } as Result : null
@@ -636,7 +643,7 @@ function hostCmd(st: SimState, line: string, args: string[]): Result | null {
     return { out: `rm: cannot remove '${target}': No such file or directory`, err: true }
   }
   if (args[0] === 'sed' && args[1] === '-i') {
-    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const fn = (args[3] ?? '').split('/').pop()!
+    const m0 = /^s([\/#|])(.+?)\1(.*?)\1g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const m = m0 ? [m0[0], m0[2], m0[3]] : null; const fn = (args[3] ?? '').split('/').pop()!
     if (underStatic(args[3] ?? '') && m) { if (!(fn in n.manifests)) return { out: `sed: can't read ${args[3]}: No such file or directory`, err: true }; if (!n.manifests[fn].includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fn} nicht vor (Datei unverändert)`, err: true }; n.manifests[fn] = n.manifests[fn].split(m[1]).join(m[2]); reconcile(st); return { out: '' } }
     return null
   }
@@ -838,12 +845,16 @@ function runPipe(st: SimState, segs: string[]): Result {
   }
   return cur
 }
+const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L: cfgLookup(st) }), table, age }
+/** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
+function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); lifecycle(st, H); etcdWatch(st, H) }
 export function run(st: SimState, raw: string, piped = false): Result {
-  { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); st.t += n; applyPods(st, { L: cfgLookup(st) }); return { out: `(Simulator: ${n} s vergangen)` } } }
-  if (!piped) { st.t += 9; applyPods(st, { L: cfgLookup(st) }) }
+  { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
+  if (!piped) { st.t += 9; advance(st) }
   const line = raw.trim().replace(/^\$\s*/, '')
   if (!piped) st.history.push(line)
   if (!line) return { out: '' }
+  { const rd = /^(kubectl get .*-o[ =]?yaml.*?)\s*>\s*(\S+)$/.exec(line); if (rd && !piped) { const r = run(st, rd[1], true); if (r.err) return r; st.files[rd[2]] = { text: r.out, kind: 'Object' }; return { out: '' } } }
   { const segs = splitPipe(line); if (segs.length > 1) return runPipe(st, segs) }
   const args = (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(t => t.replace(/["']/g, ''))
   if (args[0] === 'minikube') {
@@ -863,7 +874,11 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  if (st.host) { const r = hostCmd(st, line, args); if (r) return r }
+  if (st.host) {
+    const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
+    const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
+    const r = hostCmd(st, hl, ha); if (r) return r
+  } else if (needsNode(args[0] === 'sudo' ? args[1] : args[0])) return { out: `bash: ${args[0] === 'sudo' ? args[1] : args[0]}: command not found – diese Werkzeuge laufen auf dem Node: erst \`ssh NODE\`, dann der Befehl (mit \`exit\` zurück).`, err: true }
   if (args[0] === 'echo') { const n = args[1] === '-n'; return { out: args.slice(n ? 2 : 1).join(' '), trail: !n } }
   if (args[0] === 'cat' && args[1]) { const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
   if (args[0] === 'sed' && args[1] === '-i') {
@@ -892,6 +907,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   const nsCol = (x: { ns: string }) => all ? [x.ns] : []
   const nsHdr = all ? ['NAMESPACE'] : []
 
+  { const ro = kubectlOps(st, cmd, rest, ns, all, H); if (ro) return ro }
   // ---------- config ----------
   if (cmd === 'config') {
     if (rest[0] === 'set-context') {
@@ -949,7 +965,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
       if (rest[1] && !rest[1].startsWith('-') && !st.nodes.some(n => n.name === rest[1])) return { out: `Error from server (NotFound): nodes "${rest[1]}" not found`, err: true }
       const l = st.nodes.filter(n => (!sel || sel(n.labels)) && (!rest[1] || rest[1].startsWith('-') || n.name === rest[1]))
       if (!l.length) return { out: 'No resources found' }
-      return { out: table([['NAME', 'STATUS', 'ROLES', 'AGE', 'VERSION', ...(wide ? ['INTERNAL-IP'] : []), ...labelCols.map(c => c.toUpperCase()), ...(showLabels ? ['LABELS'] : [])], ...l.map(n => [n.name, n.unschedulable ? 'Ready,SchedulingDisabled' : 'Ready', n.role, '2d', 'v1.30.0', ...(wide ? [n.ip] : []), ...labelCols.map(c => n.labels[c] ?? ''), ...(showLabels ? [lbl(n.labels)] : [])])]) }
+      return { out: table([['NAME', 'STATUS', 'ROLES', 'AGE', 'VERSION', ...(wide ? ['INTERNAL-IP'] : []), ...labelCols.map(c => c.toUpperCase()), ...(showLabels ? ['LABELS'] : [])], ...l.map(n => [n.name, nodeStatus(n), n.role, '2d', nodeVersion(st, n), ...(wide ? [n.ip] : []), ...labelCols.map(c => n.labels[c] ?? ''), ...(showLabels ? [lbl(n.labels)] : [])])]) }
     }
     if (kind === 'daemonset' || kind === 'ds') {
       const l = inNs(st.daemonsets)
@@ -1382,7 +1398,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     const n = st.nodes.find(n => n.name === rest[1]); if (!n) return { out: `Error from server (NotFound): nodes "${rest[1] ?? ''}" not found`, err: true }
     const labs = Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)
     const pods = st.pods.filter(p => p.node === n.name)
-    return { out: `Name:               ${n.name}\nRoles:              ${n.role === 'control-plane' ? 'control-plane' : '<none>'}\nLabels:             ${labs.join('\n                    ')}\nTaints:             ${n.taints.length ? n.taints.map(taintStr).join('\n                    ') : '<none>'}\nUnschedulable:      ${!!n.unschedulable}\nCapacity:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nAllocatable:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nNon-terminated Pods:  (${pods.length} in total)\n  Namespace  Name  CPU Requests  Memory Requests\n  ---------  ----  ------------  ---------------\n${pods.map(p => `  ${p.ns.padEnd(9)}  ${p.name}  ${p.spec?.req ? `${fmtCpu(p.spec.req.cpu)} (${Math.round(p.spec.req.cpu / n.cpu * 100)}%)` : '0 (0%)'}  ${p.spec?.req ? `${fmtMem(p.spec.req.mem)} (${Math.round(p.spec.req.mem / n.mem * 100)}%)` : '0 (0%)'}`).join('\n') || '  (keine)'}\nAllocated resources:\n  Resource  Requests\n  --------  --------\n  cpu       ${fmtCpu(usedOn(st, n.name).cpu)} (${Math.round(usedOn(st, n.name).cpu / n.cpu * 100)}%)\n  memory    ${fmtMem(usedOn(st, n.name).mem)} (${Math.round(usedOn(st, n.name).mem / n.mem * 100)}%)` }
+    return { out: `Name:               ${n.name}\nRoles:              ${n.role === 'control-plane' ? 'control-plane' : '<none>'}\nLabels:             ${labs.join('\n                    ')}\nTaints:             ${shownTaints(st, n).length ? shownTaints(st, n).map(taintStr).join('\n                    ') : '<none>'}\nUnschedulable:      ${!!n.unschedulable}\nConditions:\n  Type    Status   Reason\n  ----    ------   ------\n  Ready   ${n.notReady ? 'Unknown  NodeStatusUnknown (Kubelet stopped posting node status)' : 'True     KubeletReady'}\nCapacity:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nAllocatable:\n  cpu:     ${fmtCpu(n.cpu)}\n  memory:  ${fmtMem(n.mem)}\nNon-terminated Pods:  (${pods.length} in total)\n  Namespace  Name  CPU Requests  Memory Requests\n  ---------  ----  ------------  ---------------\n${pods.map(p => `  ${p.ns.padEnd(9)}  ${p.name}  ${p.spec?.req ? `${fmtCpu(p.spec.req.cpu)} (${Math.round(p.spec.req.cpu / n.cpu * 100)}%)` : '0 (0%)'}  ${p.spec?.req ? `${fmtMem(p.spec.req.mem)} (${Math.round(p.spec.req.mem / n.mem * 100)}%)` : '0 (0%)'}`).join('\n') || '  (keine)'}\nAllocated resources:\n  Resource  Requests\n  --------  --------\n  cpu       ${fmtCpu(usedOn(st, n.name).cpu)} (${Math.round(usedOn(st, n.name).cpu / n.cpu * 100)}%)\n  memory    ${fmtMem(usedOn(st, n.name).mem)} (${Math.round(usedOn(st, n.name).mem / n.mem * 100)}%)` }
   }
   if (cmd === 'logs') {
     // Argumente: Ziel (POD | pod/POD | deploy/NAME), -c, --all-containers, --tail, -p/--previous, -l, --prefix; -f/--timestamps/--since werden angenommen
@@ -1495,6 +1511,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'deploy': { const ns = g.ns ?? 'default'; const d = st.deploys.find(d => d.name === g.name && d.ns === ns); if (!d) return false
       const running = podsOfDeploy(st, d).length
       return (g.image === undefined || d.image === g.image) && (g.replicas === undefined || (d.replicas === g.replicas && running === g.replicas)) }
+    case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n
     case 'noPod': return !st.pods.some(p => p.name === g.name)

@@ -26,6 +26,7 @@ export type TheoryBlock =
   | { t: 'steps'; title?: string; steps: { title: string; md: string }[] }
 
 export type DiagramId =
+  | 'drain-sim' | 'skew-matrix' | 'upgrade-flow' | 'etcd-backup'
   | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'
@@ -125,6 +126,12 @@ export type LabGoal =
   | { t: 'podReady'; pod: string; ready: string; ns?: string }                // READY-Spalte (z. B. „2/2“)
   | { t: 'podRestarts'; pod: string; min?: number; max?: number; ns?: string } // Neustarts (Summe der App-Container)
   | { t: 'probe'; pod: string; kind: 'liveness' | 'readiness' | 'startup'; container?: string; path?: string; has?: boolean; ns?: string } // Probe in der Pod-Spezifikation vorhanden (has: false = darf nicht vorhanden sein)
+  | { t: 'node'; name: string; ver?: string; unschedulable?: boolean; ready?: boolean; cfg?: boolean; kubeadm?: string; pkgKubelet?: string } // Node-Zustand (ver = laufender kubelet)
+  | { t: 'api'; ver: string }                                                    // Version der Control Plane
+  | { t: 'nodePods'; node: string; min?: number; max?: number }                  // Pods (ohne DaemonSet/Static) auf dem Node
+  | { t: 'file'; path: string; re?: string }                                     // Datei im Labor (z. B. Snapshot, Backup-YAML)
+  | { t: 'etcd'; active?: string }                                               // aktives etcd-Datenverzeichnis
+  | { t: 'pdb'; name: string; ns?: string; min?: string; max?: string }
   | { t: 'podCs'; pod: string; containers: number; inits?: number; ns?: string } // Anzahl Container / initContainers in der Spezifikation
   | { t: 'curlOk'; host: string }                              // erfolgreiche Anfrage an Host (Teilstring)
 /** Beschreibung eines Images für den Container-Laufzeit-Simulator (ENTRYPOINT/CMD und Verhalten der App) */
@@ -158,6 +165,9 @@ export interface LabSeed {
     cpu?: number; memory?: string
     /** Static-Pod-Verzeichnis des kubelet (Standard `/etc/kubernetes/manifests`) und vorhandene Manifeste (Dateiname → YAML) */
     staticPodPath?: string; manifests?: Record<string, string> }[]
+  /** Sektor 10: Versionen/Pakete, etcd-Static-Pod und PodDisruptionBudgets */
+  ops?: { version?: string; avail?: string[]; held?: boolean; etcd?: boolean; nodes?: Record<string, { kubelet?: string; kubeadm?: string }> }
+  pdbs?: { name: string; ns?: string; selector: Record<string, string>; minAvailable?: string | number; maxUnavailable?: string | number }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
   noScheduler?: boolean
   /** Simulierter Verbrauch je Pod-Namenspräfix (CPU in Millicores, Speicher z. B. `700Mi`) für `kubectl top` */

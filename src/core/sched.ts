@@ -87,7 +87,7 @@ export interface CSpec { name: string; image: string; command?: string[]; args?:
 export interface PodSpec {
   nodeName?: string
   /** Pod nutzt die Container-Laufzeit mit Zeitverlauf (mehrere Container, initContainers oder Probes) */
-  rich?: boolean; cs?: CSpec[]; ics?: CSpec[]; vols?: string[]
+  rich?: boolean; cs?: CSpec[]; ics?: CSpec[]; vols?: string[]; /** Pod nutzt ein emptyDir-Volume (drain verlangt --delete-emptydir-data) */ emptyDir?: boolean
   /** env/envFrom/Mounts des ersten Containers sowie restartPolicy des Pods */
   env?: EnvSpec[]; envFrom?: EnvFromSpec[]; mounts?: MountSpec[]; restartPolicy?: string
   /** Summe der Requests aller Container (fehlen Requests, aber Limits sind gesetzt, gelten die Limits als Requests – wie im API-Server) */
@@ -203,6 +203,7 @@ export function specFromYaml(spec: YMap): PodSpec {
     }
     if (mounts.length) out.mounts = mounts
   }
+  if (asList(spec.volumes).some(v => 'emptyDir' in asMap(v))) out.emptyDir = true
   const rp = str(spec.restartPolicy); if (rp) out.restartPolicy = rp
   {
     const vl = asList(spec.volumes).map(v => asMap(v)); const ic = asList(spec.initContainers).map(c => asMap(c))
