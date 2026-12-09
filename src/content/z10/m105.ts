@@ -27,7 +27,7 @@ export const m105: Mission = {
         ] },
         { t: 'callout', kind: 'why', title: 'Warum nicht nur Git?', md: 'Weil nicht jeder im Team deklarativ arbeitet: Jemand legt ein Secret oder einen Namespace per `kubectl create` an, ohne es aufzuschreiben. Der Cluster-Zustand ist die **Wahrheit**; Git ist die **Absicht**. Sicher ist, beides zu haben.' },
         { t: 'code', lang: 'bash', code: 'kubectl get all --all-namespaces -o yaml > all-deploy-services.yaml\n# enthält NICHT: ConfigMaps, Secrets, PVCs, Ingress, RBAC, CRDs, ResourceQuotas …\nkubectl get configmaps,secrets,pvc,ingress --all-namespaces -o yaml > more.yaml' },
-        { t: 'callout', kind: 'pitfall', title: '„all“ ist nicht alles', md: 'Die Quelle nennt selbst Lücken (CRDs, ressourcenspezifische Optionen, Namespaces, Drittanbieter-Ressourcen). Merke dir vor allem: **`kubectl get all` zeigt keine ConfigMaps und keine Secrets.** Ein Restore daraus ergäbe Pods ohne ihre Konfiguration. Fertige Werkzeuge wie **Velero** lösen das und sichern auf Wunsch auch Volumes.' },
+        { t: 'callout', kind: 'pitfall', title: '„all“ ist nicht alles', md: 'Die Quelle nennt selbst Lücken (CRDs, ressourcenspezifische Optionen, Namespaces, Drittanbieter-Ressourcen). Merke dir vor allem: **kubectl get all zeigt keine ConfigMaps und keine Secrets.** Ein Restore daraus ergäbe Pods ohne ihre Konfiguration. Fertige Werkzeuge wie **Velero** lösen das und sichern auf Wunsch auch Volumes.' },
         { t: 'callout', kind: 'source', title: 'Fehler im Beispiel der Quelle', md: 'Das Pod-Manifest der Quelle nutzt `apiVersion: v2` – es gibt **kein** Pod-`v2`; richtig ist `v1`. Die Bezeichnung „Definitionsdateien … Verzeichnis“ ist inhaltlich ok.' },
       ],
     },
@@ -75,7 +75,7 @@ export const m105: Mission = {
       prompt: 'Das Pod-Manifest aus der Quelle wird vom API-Server abgelehnt. Finde den Fehler.',
       code: POD_V2,
       bugs: [
-        { line: 1, why: 'Es gibt kein `v2` für Pods – die API-Version von Pods ist **`v1`** (Fehler in der Quelle).', fixes: ['apiVersion: v2', 'apiVersion: v1', 'apiVersion: apps/v1'], fix: 1 },
+        { line: 1, why: 'Es gibt kein `v2` für Pods – die API-Version von Pods ist `v1` (Fehler in der Quelle).', fixes: ['apiVersion: v2', 'apiVersion: v1', 'apiVersion: apps/v1'], fix: 1 },
       ],
       hint: 'Die erste Zeile.',
       explain: 'Pods, Services und ConfigMaps gehören zur Kern-API-Gruppe: `apiVersion: v1`. (Deployments: `apps/v1`.) Der Fehler steht so in der Quelle – ein Beispiel, warum man auch Backups/Beispiele prüft.',

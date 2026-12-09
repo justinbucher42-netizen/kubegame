@@ -9,7 +9,7 @@ export const m103: Mission = {
   concepts: [
     { id: 'upg.strategy', title: 'Upgrade-Strategien für Worker', skill: 'operations', summary: 'Drei Wege: **alle Nodes auf einmal** (Downtime), **einer nach dem anderen** (rollierend, Standard) oder **neue Nodes** mit neuer Version hinzufügen und die alten entfernen (bequem in der Cloud). Verwaltete Cluster (EKS/GKE/AKS) upgraden per Klick; bei kubeadm führst du es selbst durch.' },
     { id: 'upg.cp', title: 'Control Plane upgraden', skill: 'operations', summary: 'Auf dem (ersten) Control-Plane-Node: **kubeadm-Paket** auf die Zielversion → `kubeadm upgrade plan` → `kubeadm upgrade apply vX.Y.Z` (zieht Images, erneuert Static Pods, CoreDNS, kube-proxy) → Node drainen → **kubelet/kubectl-Pakete** aktualisieren → `daemon-reload`, `restart kubelet` → uncordon. Weitere Control-Plane-Nodes: `kubeadm upgrade node`. Während der Control-Plane-Pause laufen die Workloads weiter, nur Verwaltung und Selbstheilung ruhen.' },
-    { id: 'upg.worker', title: 'Worker upgraden', skill: 'operations', summary: 'Je Worker: **drain** (von einem Arbeitsplatz mit kubectl) → auf dem Node **kubeadm-Paket** → **`kubeadm upgrade node`** (aktualisiert die lokale Konfiguration) → **kubelet-Paket** → `daemon-reload` + `restart kubelet` → **uncordon**. Dann der nächste Node. Die kubelet-Version steht danach in `get nodes`.' },
+    { id: 'upg.worker', title: 'Worker upgraden', skill: 'operations', summary: 'Je Worker: **drain** (von einem Arbeitsplatz mit kubectl) → auf dem Node **kubeadm-Paket** → `kubeadm upgrade node` (aktualisiert die lokale Konfiguration) → **kubelet-Paket** → `daemon-reload` + `restart kubelet` → **uncordon**. Dann der nächste Node. Die kubelet-Version steht danach in `get nodes`.' },
     { id: 'upg.order', title: 'Reihenfolge und Regeln', skill: 'operations', summary: '**Erst** Control Plane, **dann** Worker; **eine** Minor-Version pro Durchgang; kubeadm muss **vor** dem Cluster auf die Zielversion; nichts neuer als der API-Server. kubeadm installiert/aktualisiert **keine** kubelets – das tut der Paketmanager. Vorher: etcd-Backup (nächste Missionen).' },
     { id: 'upg.pitfalls', title: 'Veraltetes und Fallstricke der Quelle', skill: 'troubleshooting', summary: '`apt-get upgrade kubeadm=…` ist falsch (`install` + `apt-mark unhold`); das Suffix `-00` gehört zum **eingefrorenen** Altrepo (`apt.kubernetes.io`), heute `pkgs.k8s.io` mit Suffix `-1.1` und **eigenem Repo je Minor**; `kubeadm upgrade node config --kubelet-version` gibt es nicht mehr (nur `kubeadm upgrade node`); gehaltene Pakete (`hold`) blockieren das Install; Minor-Sprünge lehnt kubeadm ab.' },
   ],
@@ -79,7 +79,7 @@ export const m103: Mission = {
     },
     {
       id: 'm103-c3', kind: 'lab', concepts: ['upg.worker', 'upg.strategy', 'upg.order'],
-      prompt: 'Die Control Plane läuft schon auf 1.30.0, `node01` und `node02` stehen noch auf 1.29.6; das Deployment `web` (4 Replikas) soll durchlaufen. Upgrade **nur `node01`** – nach dem Muster drain → (kubeadm-Paket → `kubeadm upgrade node` → kubelet-Paket → Neustart) → uncordon. `node02` bleibt zunächst unberührt (rollierend, ein Node nach dem anderen).',
+      prompt: 'Die Control Plane läuft schon auf 1.30.0, `node01` und `node02` stehen noch auf 1.29.6; das Deployment `web` (4 Replikas) soll durchlaufen. Upgrade **nur** `node01` – nach dem Muster drain → (kubeadm-Paket → `kubeadm upgrade node` → kubelet-Paket → Neustart) → uncordon. `node02` bleibt zunächst unberührt (rollierend, ein Node nach dem anderen).',
       seed: { nodes: NODES, ops: { version: 'v1.30.0', avail: ['1.29.6', '1.30.0'], nodes: { controlplane: { kubelet: 'v1.30.0' }, node01: { kubelet: 'v1.29.6' }, node02: { kubelet: 'v1.29.6' } } }, deployments: [{ name: 'web', image: 'nginx', replicas: 4, labels: { app: 'web' } }], pdbs: [{ name: 'web-pdb', selector: { app: 'web' }, minAvailable: 3 }] },
       goals: [
         { text: 'node01 wurde gedraint', goal: { t: 'ran', re: '^kubectl drain node01' } },
@@ -189,7 +189,7 @@ export const m103: Mission = {
   reward: { xp: 480, credits: 160, item: 'Upgrade-Schlüssel', lore: 'Die Hauptschleuse hebt sich: Du hast NEXUS im laufenden Betrieb um eine Version angehoben – erst das Gehirn, dann die Glieder, einzeln und ohne dass jemand es bemerkte.' },
   summary: [
     'Zwei Etappen: **Control Plane zuerst**, dann Worker **einzeln** (Alternativen: alle auf einmal = Downtime; neue Nodes hinzufügen).',
-    'Control Plane: kubeadm-Paket → `upgrade plan` → `upgrade apply vX.Y.Z` → drain → kubelet/kubectl-Pakete → `restart kubelet` → uncordon. Worker: drain → kubeadm-Paket → **`kubeadm upgrade node`** → kubelet-Paket → restart → uncordon.',
+    'Control Plane: kubeadm-Paket → `upgrade plan` → `upgrade apply vX.Y.Z` → drain → kubelet/kubectl-Pakete → `restart kubelet` → uncordon. Worker: drain → kubeadm-Paket → `kubeadm upgrade node` → kubelet-Paket → restart → uncordon.',
     '**Eine Minor-Version** pro Durchgang; kubeadm vor dem Cluster; kubeadm installiert **keine** kubelets; Control-Plane-Pause: Workloads laufen weiter, aber keine Verwaltung/Selbstheilung.',
     'Quelle veraltet: `apt-get upgrade paket=version-00` → `install` + `unhold` + `-1.1` (pkgs.k8s.io, ein Repo je Minor); `upgrade node config` → `upgrade node`; Worker-Reihenfolge; Master auch drainen.',
   ],

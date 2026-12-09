@@ -3,7 +3,7 @@ import { newSim, run } from '../core/kubesim'
 import { SKEW, skewRange, skewOk } from '../core/ops'
 import type { LabSeed } from '../core/types'
 
-const Pre = ({ s }: { s: string }) => <pre className="font-mono text-[11px] text-ink whitespace-pre-wrap break-words overflow-x-auto">{s}</pre>
+const Pre = ({ s, wide }: { s: string; wide?: boolean }) => <pre className={`font-mono text-[11px] text-ink overflow-x-auto ${wide ? 'whitespace-pre' : 'whitespace-pre-wrap break-words'}`}>{s}</pre>
 const Chip = ({ on, children, onClick }: { on?: boolean; children: React.ReactNode; onClick: () => void }) => (
   <button onClick={onClick} className={`btn text-[11px] ${on ? 'btn-primary' : ''}`}>{children}</button>
 )
@@ -16,7 +16,7 @@ export const replay = (seed: LabSeed, cmds: string[], show: string[]) => {
   return { outs, view: show.map(c => run(st, c).out) }
 }
 
-const AGENT = 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: log-agent\nspec:\n  selector:\n    matchLabels:\n      app: log-agent\n  template:\n    metadata:\n      labels:\n        app: log-agent\n    spec:\n      containers:\n      - name: agent\n        image: busybox\n'
+const AGENT = 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: log-agent\nspec:\n  selector:\n    matchLabels:\n      app: log-agent\n  template:\n    metadata:\n      labels:\n        app: log-agent\n    spec:\n      containers:\n      - name: agent\n        image: busybox\n        command: ["sleep", "3600"]\n'
 const NODES = [{ name: 'controlplane', role: 'control-plane' as const }, { name: 'node01' }, { name: 'node02' }]
 
 // ---------- cordon / drain / PDB / Ausfall ----------
@@ -53,11 +53,11 @@ export function DrainSim() {
         <Chip onClick={() => setHist([])}>↺ Reset</Chip>
       </div>
       {hist.length > 0 && <div className="mb-2"><div className="label">Letzte Ausgabe</div><Pre s={last} /></div>}
-      <div className="grid md:grid-cols-2 gap-3">
-        <div><div className="label">kubectl get nodes</div><Pre s={r.view[0]} /></div>
-        <div><div className="label">kubectl get pods -o wide</div><Pre s={r.view[1]} /></div>
+      <div className="grid grid-cols-1 gap-3">
+        <div><div className="label">kubectl get nodes</div><Pre wide s={r.view[0]} /></div>
+        <div><div className="label">kubectl get pods -o wide</div><Pre wide s={r.view[1]} /></div>
       </div>
-      <p className="text-[11px] text-mute mt-2">Echte Simulator-Befehle: `cordon` sperrt nur neue Pods, `drain` verdrängt bestehende (PDB-geprüft), `uncordon` gibt frei – Pods kommen nicht von selbst zurück. Der „Ausfall“-Knopf stoppt das kubelet von node01; nach ca. 40 s `NotReady`, nach ca. 5 Min werden Pods verdrängt.</p>
+      <p className="text-[11px] text-mute mt-2">Echte Simulator-Befehle: cordon sperrt nur neue Pods, drain verdrängt bestehende (PDB-geprüft), uncordon gibt frei – Pods kommen nicht von selbst zurück. Der „Ausfall“-Knopf stoppt das kubelet von node01; nach ca. 40 s NotReady, nach ca. 5 Min werden Pods verdrängt.</p>
     </div>
   )
 }
@@ -93,8 +93,8 @@ export function SkewMatrix() {
 
 // ---------- Upgrade eines Worker-Nodes ----------
 const UP_SEED: LabSeed = {
-  nodes: [{ name: 'controlplane', role: 'control-plane' as const }, { name: 'node01' }],
-  ops: { version: 'v1.30.0', avail: ['1.29.6', '1.30.0'], nodes: { controlplane: { kubelet: 'v1.30.0' }, node01: { kubelet: 'v1.29.6' } } },
+  nodes: NODES,
+  ops: { version: 'v1.30.0', avail: ['1.29.6', '1.30.0'], nodes: { controlplane: { kubelet: 'v1.30.0' }, node01: { kubelet: 'v1.29.6' }, node02: { kubelet: 'v1.29.6' } } },
   deployments: [{ name: 'web', image: 'nginx', replicas: 2, labels: { app: 'web' } }],
 } as LabSeed
 export const UP_STEPS: { label: string; cmds: string[] }[] = [
@@ -115,11 +115,11 @@ export function UpgradeFlow() {
         {UP_STEPS.map((s, i) => <Chip key={s.label} on={i < n} onClick={() => setN(i + 1 === n ? i : i + 1)}>{i + 1} · {s.label}</Chip>)}
         <Chip onClick={() => setN(0)}>↺ Reset</Chip>
       </div>
-      <div className="grid md:grid-cols-2 gap-3">
-        <div><div className="label">Befehle bisher (Worker node01, Control-Plane bereits 1.30.0)</div><Pre s={cmds.length ? cmds.join('\n') : '(noch nichts ausgeführt)'} /></div>
-        <div><div className="label">kubectl get nodes</div><Pre s={r.view[0]} /><div className="label mt-2">kubectl get pods -o wide</div><Pre s={r.view[1]} /></div>
+      <div className="grid grid-cols-1 gap-3">
+        <div><div className="label">Befehle bisher (Worker node01; Control-Plane bereits 1.30.0, node02 noch 1.29.6)</div><Pre s={cmds.length ? cmds.join('\n') : '(noch nichts ausgeführt)'} /></div>
+        <div><div className="label">kubectl get nodes</div><Pre wide s={r.view[0]} /><div className="label mt-2">kubectl get pods -o wide</div><Pre wide s={r.view[1]} /></div>
       </div>
-      <p className="text-[11px] text-mute mt-2">Klicke die Schritte der Reihe nach: Nach dem drain ist node01 `SchedulingDisabled`, nach dem kubelet-Neustart zeigt VERSION v1.30.0, erst `uncordon` macht ihn wieder schedulbar.</p>
+      <p className="text-[11px] text-mute mt-2">Klicke die Schritte der Reihe nach: Nach dem drain ist node01 SchedulingDisabled, nach dem kubelet-Neustart zeigt VERSION v1.30.0, erst uncordon macht ihn wieder schedulbar.</p>
     </div>
   )
 }
@@ -151,11 +151,11 @@ export function EtcdBackup() {
         <Chip onClick={() => setSteps([])}>↺ Reset</Chip>
       </div>
       <div className="label">Ablauf: {steps.length ? steps.map(s => names[s]).join(' → ') : '–'}</div>
-      <div className="grid md:grid-cols-2 gap-3 mt-2">
-        <div><div className="label">kubectl get deployments</div><Pre s={r.view[0]} /></div>
-        <div><div className="label">kubectl get configmaps</div><Pre s={r.view[1]} /></div>
+      <div className="grid grid-cols-1 gap-3 mt-2">
+        <div><div className="label">kubectl get deployments</div><Pre wide s={r.view[0]} /></div>
+        <div><div className="label">kubectl get configmaps</div><Pre wide s={r.view[1]} /></div>
       </div>
-      <p className="text-[11px] text-mute mt-2">Ein Restore allein ändert nichts: erst der hostPath im Static-Pod-Manifest aktiviert das neue Verzeichnis. Mit Tippfehler (4b) legt `DirectoryOrCreate` ein leeres Verzeichnis an – der Cluster antwortet, ist aber leer.</p>
+      <p className="text-[11px] text-mute mt-2">Ein Restore allein ändert nichts: erst der hostPath im Static-Pod-Manifest aktiviert das neue Verzeichnis. Mit Tippfehler (4b) legt DirectoryOrCreate ein leeres Verzeichnis an – der Cluster antwortet, ist aber leer.</p>
     </div>
   )
 }

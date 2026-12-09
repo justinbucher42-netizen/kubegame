@@ -86,3 +86,13 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - `src/core/config.ts`: erweiterte Mini-Shell (`until/while … do … done`, Redirects, Pipes, `tail -F`, `nslookup`, `git`) über `runContainer`/`execIn` mit Host-Callbacks (DNS, Dateien, Ports).
 - Neue Ziele (`LabGoal`): `podReady`, `podCs`, `probe`, `podRestarts`, `podOut` mit `container`, `endpoints`. Tests: `src/core/simpods.test.ts`.
 - `src/sims/Pods.tsx`: Diagramme `pod-share`, `init-flow`, `probe-sim` – sie führen reale Simulator-Läufe (`newSim`/`run`) aus, keine Attrappen.
+
+## Sektor 10: Cluster-Wartung (`core/ops.ts`)
+- **Node-Zustand**: `NodeOps` (kubeadm-/kubelet-/kubectl-Paketversion, gehaltene Pakete, Ausfall-/Bootzeit); `lifecycle` lässt ab 40 s `NotReady` (unreachable-Taints), ab ca. 340 s Eviction (nicht Static/DaemonSet/tolerierend) und Reboot-Erholung zeitgesteuert laufen (Hook in `advance`).
+- **cordon/uncordon/drain**: aggregierte Fehler (DaemonSet, ohne Controller, emptyDir), PDB-bewusste Eviction mit Wiederholung (+5 s), `--timeout`; Cordon bleibt bei Fehlschlag. **PDB**: nur `policy/v1`, `minAvailable` xor `maxUnavailable`.
+- **Host-Befehle** (`hostOps`): apt-mark/apt-get/apt-cache, systemctl kubelet, reboot, `kubeadm version/upgrade plan|apply|node`, `etcdctl`/`etcdutl` (TLS-Pflichtoptionen, snapshot save/status/restore, member/endpoint/get). Restore wird erst über den hostPath im Static-Pod-Manifest aktiv (`etcdWatch`); Tippfehler im Pfad = leerer etcd.
+- **Version-Skew**: `SKEW`, `skewRange`, `skewOk`.
+- **Neue Goal-Typen**: `node`, `api`, `nodePods`, `file`, `etcd`, `pdb`.
+- **Diagramme** (`sims/Ops.tsx`, jeweils echter Simulator über `replay`): `drain-sim`, `skew-matrix`, `upgrade-flow`, `etcd-backup`.
+- **Vereinfachungen** (in den Missionen benannt): verdrängte Pods werden gelöscht, kubeadm-Meldungen sind sinngemäß, nur ein etcd-Mitglied.
+- Tests: `simops.test.ts`, `opsdiagram.test.ts`, `diagnose.test.ts` (Label passt zur eigenen Regex).

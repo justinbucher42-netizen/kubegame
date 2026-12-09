@@ -98,11 +98,11 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [5.1](https://smcgown.com/blog/kubernetes/5-1-operating-system-upgrade/) | OS-Upgrade | Produktion | ●●●○○ | drain, cordon, uncordon; Eviction-Timeout | drain, cordon, uncordon | 1.5 |
-| ⬜ | [5.2](https://smcgown.com/blog/kubernetes/5-2-kubernetes-software-versions/) | Kubernetes-Versionen | Grundlagen | ●●○○○ | Semantic Versioning, Version-Skew | Release, Skew | 1.1 |
-| ⬜ | [5.3](https://smcgown.com/blog/kubernetes/5-3-cluster-upgrade-process/) | Cluster-Upgrade | Produktion | ●●●●○ | kubeadm upgrade: Control Plane zuerst, dann Worker | kubeadm upgrade, Reihenfolge | 5.1, 5.2 |
-| ⬜ | [5.4](https://smcgown.com/blog/kubernetes/5-4-working-with-etcdctl/) | Arbeiten mit etcdctl | Fortgeschritten | ●●●○○ | etcdctl-Grundlagen mit Zertifikaten | etcdctl, Zertifikatsparameter | 1.3 |
-| ⬜ | [5.5](https://smcgown.com/blog/kubernetes/5-5-backup-and-restore-methods/) | Backup & Restore | Produktion | ●●●●○ | etcd-Snapshot, Restore, Ressourcen-Backup | snapshot save/restore, data-dir | 5.4 |
+| ✅ | [5.1](https://smcgown.com/blog/kubernetes/5-1-operating-system-upgrade/) | OS-Upgrade | Produktion | ●●●○○ | drain, cordon, uncordon; Eviction-Timeout | drain, cordon, uncordon | 1.5 |
+| ✅ | [5.2](https://smcgown.com/blog/kubernetes/5-2-kubernetes-software-versions/) | Kubernetes-Versionen | Grundlagen | ●●○○○ | Semantic Versioning, Version-Skew | Release, Skew | 1.1 |
+| ✅ | [5.3](https://smcgown.com/blog/kubernetes/5-3-cluster-upgrade-process/) | Cluster-Upgrade | Produktion | ●●●●○ | kubeadm upgrade: Control Plane zuerst, dann Worker | kubeadm upgrade, Reihenfolge | 5.1, 5.2 |
+| ✅ | [5.4](https://smcgown.com/blog/kubernetes/5-4-working-with-etcdctl/) | Arbeiten mit etcdctl | Fortgeschritten | ●●●○○ | etcdctl-Grundlagen mit Zertifikaten | etcdctl, Zertifikatsparameter | 1.3 |
+| ✅ | [5.5](https://smcgown.com/blog/kubernetes/5-5-backup-and-restore-methods/) | Backup & Restore | Produktion | ●●●●○ | etcd-Snapshot, Restore, Ressourcen-Backup | snapshot save/restore, data-dir | 5.4 |
 
 ## Sektor 11 · Identität & TLS I – Primitive, Authentication, PKI
 

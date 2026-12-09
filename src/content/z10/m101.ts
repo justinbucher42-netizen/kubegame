@@ -1,14 +1,14 @@
 import type { Mission } from '../../core/types'
 
 const NODES = [{ name: 'controlplane', role: 'control-plane' as const }, { name: 'node01' }, { name: 'node02' }]
-const AGENT = 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: log-agent\nspec:\n  selector:\n    matchLabels:\n      app: log-agent\n  template:\n    metadata:\n      labels:\n        app: log-agent\n    spec:\n      containers:\n      - name: agent\n        image: busybox\n'
+const AGENT = 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: log-agent\nspec:\n  selector:\n    matchLabels:\n      app: log-agent\n  template:\n    metadata:\n      labels:\n        app: log-agent\n    spec:\n      containers:\n      - name: agent\n        image: busybox\n        command: [\'sleep\', \'3600\']\n'
 const GREEN = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: green\nspec:\n  nodeName: node02\n  containers:\n  - name: green\n    image: nginx\n'
 const PDB_BAD = 'apiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: web-pdb\nspec:\n  minAvailable: 100%\n  maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web'
 
 export const m101: Mission = {
   id: 'm-10-1', zoneId: 'z10', order: 1, title: 'Node-Wartung: cordon, drain, uncordon', sourceId: '5.1', difficulty: 3, minutes: 40,
   alert: 'WARTUNGSDOCK · Auf node01 stehen Sicherheits-Patches und ein Neustart an. Ein einzelner Pod `green` läuft dort ohne Replikate – und niemand weiß, ob der Node in fünf Minuten wieder da ist.',
-  briefing: 'Nodes müssen gepatcht, neu gestartet oder ersetzt werden. Du lernst, was Kubernetes tut, wenn ein Node **ausfällt** (und warum „5 Minuten“ nur die halbe Wahrheit ist), und wie du Wartung **kontrolliert** machst: **`cordon`** sperrt neue Pods, **`drain`** räumt den Node, **`uncordon`** gibt ihn frei. Dazu kommt, was die Quelle auslässt, in der Praxis aber ständig beißt: **PodDisruptionBudgets**.',
+  briefing: 'Nodes müssen gepatcht, neu gestartet oder ersetzt werden. Du lernst, was Kubernetes tut, wenn ein Node **ausfällt** (und warum „5 Minuten“ nur die halbe Wahrheit ist), und wie du Wartung **kontrolliert** machst: `cordon` sperrt neue Pods, `drain` räumt den Node, `uncordon` gibt ihn frei. Dazu kommt, was die Quelle auslässt, in der Praxis aber ständig beißt: **PodDisruptionBudgets**.',
   concepts: [
     { id: 'nm.outage', title: 'Node-Ausfall und Eviction', skill: 'operations', summary: 'Meldet sich ein Node nicht mehr, wird er nach ca. **40 s** `NotReady` und erhält die Taints `node.kubernetes.io/unreachable` (`NoExecute`/`NoSchedule`). Pods tolerieren das per Standard **300 s** (`tolerationSeconds`), danach werden sie **evictet**: Pods eines ReplicaSets/Deployments werden anderswo neu erstellt, **einzelne Pods ohne Controller sind weg**. Kehrt der Node später zurück, ist er **leer**. Die Quelle nennt dafür `--pod-eviction-timeout` (5 m) – dieses Flag ist veraltet/entfernt.' },
     { id: 'nm.cordon', title: 'cordon und uncordon', skill: 'operations', summary: '`kubectl cordon NODE` markiert den Node als **nicht schedulbar** (`SchedulingDisabled`, Taint `node.kubernetes.io/unschedulable:NoSchedule`). Laufende Pods bleiben **unberührt**. `uncordon` hebt die Sperre auf – **zurückgewandert** wird dadurch nichts; nur neue (oder neu erstellte) Pods dürfen wieder dorthin.' },
@@ -21,14 +21,14 @@ export const m101: Mission = {
       blocks: [
         { t: 'callout', kind: 'why', title: 'Das Problem', md: 'Patches, Kernel-Updates, Hardware-Tausch: Nodes müssen **weg**. Je nachdem, **wie** deine Pods deployt wurden, merken Nutzer davon nichts – oder verlieren eine Anwendung. Eine App mit mehreren Replikas wird weiter von den anderen Pods bedient; ein **einzelner Pod ohne Controller** ist mit dem Node verloren.' },
         { t: 'steps', steps: [
-          { title: 'kubelet meldet sich nicht mehr', md: 'Der Node-Controller wartet ca. **40 s** (`node-monitor-grace-period`) – dann wird der Node **`NotReady`** (Condition `Ready=Unknown`).' },
+          { title: 'kubelet meldet sich nicht mehr', md: 'Der Node-Controller wartet ca. **40 s** (`node-monitor-grace-period`) – dann wird der Node `NotReady` (Condition `Ready=Unknown`).' },
           { title: 'Taints', md: 'Er erhält `node.kubernetes.io/unreachable:NoExecute` und `…:NoSchedule`. Neue Pods kommen nicht mehr hin, die Pods verlieren ihre Endpoints.' },
           { title: '5 Minuten Geduld', md: 'Jeder Pod toleriert diesen Taint per Standard **300 s** (`tolerationSeconds`, vom Admission Controller gesetzt). Kommt der Node vorher zurück, passiert nichts: das kubelet startet, die Pods laufen weiter.' },
           { title: 'Eviction', md: 'Danach werden die Pods **evictet**. Das Deployment/ReplicaSet erzeugt Ersatz auf anderen Nodes – ein **einzelner Pod** nicht. Der zurückkehrende Node ist **leer**.' },
         ] },
         { t: 'diagram', id: 'drain-sim', caption: 'Der Simulator führt jede Aktion wirklich aus: Node ausfallen lassen und Zeit vorspulen, cordon, drain (mit und ohne Flags), PodDisruptionBudget.' },
         { t: 'callout', kind: 'source', title: 'Korrektur: --pod-eviction-timeout', md: 'Die Quelle beschreibt die Wartezeit als `--pod-eviction-timeout=5m0s` am **kube-controller-manager**. Dieses Flag ist seit Jahren **deprecated und wurde entfernt**; die Eviction läuft über **taint-basierte** Mechanismen: der Node-Lifecycle-Controller setzt die Taints, die Wartezeit ist die `tolerationSeconds` des Pods (Standard 300 s). Wer sie für einzelne Pods verkürzen will, setzt eine eigene Toleration mit `tolerationSeconds`. (Prüfe das Verhalten deiner Version – Mitte 2024+ ist taint-basierte Eviction Standard.) Außerdem heißt die Datei `kube-controller-manager.service`, nicht `…/kube-controller-manager`.' },
-        { t: 'callout', kind: 'pitfall', title: 'Das grüne Pod-Beispiel', md: 'Die Quelle sagt, der einzelne „green“-Pod sei bei einer Wartung „einfach weg“. Das gilt für **Node-Ausfall über 5 Minuten**. Bei einem **`drain`** lehnt kubectl so einen Pod ohne `--force` sogar ab – Kubernetes schützt dich davor, ihn versehentlich zu verlieren.' },
+        { t: 'callout', kind: 'pitfall', title: 'Das grüne Pod-Beispiel', md: 'Die Quelle sagt, der einzelne „green“-Pod sei bei einer Wartung „einfach weg“. Das gilt für **Node-Ausfall über 5 Minuten**. Bei einem `drain` lehnt kubectl so einen Pod ohne `--force` sogar ab – Kubernetes schützt dich davor, ihn versehentlich zu verlieren.' },
       ],
     },
     {
@@ -46,7 +46,7 @@ export const m101: Mission = {
           ['emptyDir-Volume', 'cannot delete Pods with local storage', '`--delete-emptydir-data`'],
           ['PodDisruptionBudget', 'Cannot evict pod as it would violate the pod\'s disruption budget', 'Budget lockern, Replikas erhöhen oder warten; `--timeout`'],
         ] },
-        { t: 'callout', kind: 'best', title: 'Wartungsablauf', md: '1. Kapazität prüfen: Passen die Pods auf die **anderen** Nodes (Requests, Taints, Affinity)? 2. `drain`. 3. Patchen/Neustart, `kubectl get nodes` bis `Ready`. 4. **`uncordon`** – sonst bleibt der Node dauerhaft leer. 5. Bei Bedarf Last neu verteilen (`rollout restart`).' },
+        { t: 'callout', kind: 'best', title: 'Wartungsablauf', md: '1. Kapazität prüfen: Passen die Pods auf die **anderen** Nodes (Requests, Taints, Affinity)? 2. `drain`. 3. Patchen/Neustart, `kubectl get nodes` bis `Ready`. 4. `uncordon` – sonst bleibt der Node dauerhaft leer. 5. Bei Bedarf Last neu verteilen (`rollout restart`).' },
         { t: 'callout', kind: 'internal', title: 'Was drain wirklich tut', md: 'Erst `cordon`, dann pro Pod ein Aufruf der **Eviction-API** (nicht `delete`): Sie beachtet **PodDisruptionBudgets** und die `terminationGracePeriodSeconds`. Scheitert drain mittendrin (DaemonSet, Timeout, PDB), **bleibt der Node cordoned** – prüfe das mit `get nodes`. Static/Mirror-Pods werden ignoriert.' },
       ],
     },

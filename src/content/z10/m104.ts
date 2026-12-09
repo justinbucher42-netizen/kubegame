@@ -8,7 +8,7 @@ export const m104: Mission = {
   alert: 'WARTUNGSDOCK · Das Backup-Skript des Vorgängers hängt seit Wochen an einer Zeile: `etcdctl` antwortet nur mit „context deadline exceeded“. Bevor jemand etwas sichern oder wiederherstellen kann, muss der Zugang zu etcd sitzen.',
   briefing: '**etcdctl** ist der Kommandozeilen-Client für **etcd**, den Speicher des Clusters. In einem kubeadm-Cluster läuft etcd als **Static Pod** auf dem Control-Plane-Node, lauscht per **HTTPS** auf `127.0.0.1:2379` und verlangt **Client-Zertifikate**. Du lernst die Pflichtoptionen, wo man ihre Pfade findet, und die ersten Abfragen – die Grundlage für Backup und Restore.',
   concepts: [
-    { id: 'etcdctl.api', title: 'etcdctl, API-Version und etcdutl', skill: 'operations', summary: 'etcd v3 spricht die **v3-API**. `ETCDCTL_API=3` war nötig, ist ab **etcdctl 3.4** aber Standard. Der Client `etcdctl` arbeitet mit dem **laufenden** etcd; für **Dateien** (Snapshot prüfen/wiederherstellen) gibt es ab 3.5 das Werkzeug **`etcdutl`** – `etcdctl snapshot status/restore` ist deprecated. Hilfe zu jedem Unterbefehl: `-h`.' },
+    { id: 'etcdctl.api', title: 'etcdctl, API-Version und etcdutl', skill: 'operations', summary: 'etcd v3 spricht die **v3-API**. `ETCDCTL_API=3` war nötig, ist ab **etcdctl 3.4** aber Standard. Der Client `etcdctl` arbeitet mit dem **laufenden** etcd; für **Dateien** (Snapshot prüfen/wiederherstellen) gibt es ab 3.5 das Werkzeug `etcdutl` – `etcdctl snapshot status/restore` ist deprecated. Hilfe zu jedem Unterbefehl: `-h`.' },
     { id: 'etcdctl.tls', title: 'TLS-Pflichtoptionen und Zertifikatspfade', skill: 'operations', summary: 'Der etcd ist TLS-gesichert mit Client-Zertifikat-Pflicht: `--endpoints` (Standard `127.0.0.1:2379`), `--cacert` (**prüft** das Serverzertifikat), `--cert` und `--key` (**weisen den Client aus**). Bei kubeadm liegen sie in `/etc/kubernetes/pki/etcd/` (`ca.crt`, `server.crt/.key` oder `healthcheck-client.crt/.key`). Die Pfade stehen im Manifest `/etc/kubernetes/manifests/etcd.yaml`. Ohne sie endet jeder Aufruf mit „context deadline exceeded“.' },
     { id: 'etcdctl.cmds', title: 'Erste Abfragen: member, endpoint, get', skill: 'operations', summary: '`member list` zeigt die Cluster-Mitglieder, `endpoint health|status` den Zustand, `get /registry/… --prefix --keys-only` die Schlüssel, unter denen Kubernetes seine Objekte ablegt (`/registry/deployments/NAMESPACE/NAME`). **Nur lesen!** Schreibende Eingriffe in etcd umgehen die Validierung des API-Servers.' },
   ],
@@ -18,7 +18,7 @@ export const m104: Mission = {
       blocks: [
         { t: 'text', md: 'In den Kubernetes-Labs läuft die etcd-Datenbank als **Static Pod** auf dem Control-Plane-Node (Version 3). `etcdctl` ist das Kommandozeilen-Werkzeug dazu. Für Backup und Restore brauchst du die **v3-API**.' },
         { t: 'code', lang: 'bash', code: 'export ETCDCTL_API=3               # bei etcdctl ≥ 3.4 Standard, schadet nie\netcdctl version\netcdctl snapshot save -h            # Optionen eines Unterbefehls – achte auf die globalen Pflichtoptionen\netcdctl snapshot restore -h' },
-        { t: 'callout', kind: 'source', title: 'Aktualisierung: etcdutl', md: 'Die Quelle kennt nur `etcdctl`. Seit etcd **3.5** trennt der Upstream: **`etcdctl`** spricht mit einem **laufenden** etcd (`snapshot save`, `member list`, `get` …), **`etcdutl`** arbeitet **offline** auf Dateien (`snapshot status`, `snapshot restore`, `defrag --data-dir`). `etcdctl snapshot status/restore` funktionieren noch, geben aber eine **Deprecation-Warnung** aus und fallen in etcd 3.6 weg. Prüfe, was dein Image mitbringt.' },
+        { t: 'callout', kind: 'source', title: 'Aktualisierung: etcdutl', md: 'Die Quelle kennt nur `etcdctl`. Seit etcd **3.5** trennt der Upstream: `etcdctl` spricht mit einem **laufenden** etcd (`snapshot save`, `member list`, `get` …), `etcdutl` arbeitet **offline** auf Dateien (`snapshot status`, `snapshot restore`, `defrag --data-dir`). `etcdctl snapshot status/restore` funktionieren noch, geben aber eine **Deprecation-Warnung** aus und fallen in etcd 3.6 weg. Prüfe, was dein Image mitbringt.' },
       ],
     },
     {
@@ -39,7 +39,7 @@ export const m104: Mission = {
       title: 'Erste Abfragen (nur lesen)', level: 'advanced',
       blocks: [
         { t: 'code', lang: 'bash', code: 'TLS="--endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key"\netcdctl member list $TLS\netcdctl endpoint health $TLS\netcdctl get /registry/deployments --prefix --keys-only $TLS\n#  /registry/deployments/default/web' },
-        { t: 'callout', kind: 'internal', title: 'Wie Kubernetes in etcd speichert', md: 'Alle Objekte liegen unter **`/registry/<Art>/<Namespace>/<Name>`** (Nodes unter `/registry/minions/…`), als protobuf-kodierte Werte. Secrets liegen dort **ohne Encryption at Rest unverschlüsselt** (siehe Sektor 8). Direktes **Schreiben** in etcd umgeht Validierung, Admission und Controller – nutze es nie als Ersatz für kubectl.' },
+        { t: 'callout', kind: 'internal', title: 'Wie Kubernetes in etcd speichert', md: 'Alle Objekte liegen unter `/registry/<Art>/<Namespace>/<Name>` (Nodes unter `/registry/minions/…`), als protobuf-kodierte Werte. Secrets liegen dort **ohne Encryption at Rest unverschlüsselt** (siehe Sektor 8). Direktes **Schreiben** in etcd umgeht Validierung, Admission und Controller – nutze es nie als Ersatz für kubectl.' },
       ],
     },
   ],
@@ -103,7 +103,7 @@ export const m104: Mission = {
         { text: '`--cert`', cat: 1, why: 'Das Zertifikat des Clients (etcdctl).' },
         { text: '`--key`', cat: 1, why: 'Der private Schlüssel dazu – beweist den Besitz des Zertifikats.' },
         { text: '`--endpoints`', cat: 2, why: 'Adresse des etcd (HTTPS, Client-Port 2379).' },
-        { text: '`get /registry/pods --prefix --keys-only`', cat: 2, why: 'Eine Abfrage – listet die Schlüssel aller Pods.' },
+        { text: '`get /registry/pods --prefix`', cat: 2, why: 'Eine Abfrage – liest alle Pods unter dem Präfix.' },
       ],
       hint: 'Mutual TLS: beide Seiten beweisen ihre Identität.',
       explain: 'Bei Mutual TLS prüft der Client den Server (`--cacert`) und der Server den Client (`--cert`/`--key`).',
@@ -117,7 +117,7 @@ export const m104: Mission = {
       needClues: 2,
       commands: [
         { label: 'etcdctl member list', re: '^etcdctl member list$', out: 'Error: context deadline exceeded', clue: true },
-        { label: 'cat /etc/kubernetes/manifests/etcd.yaml (Auszug)', re: '^cat /etc/kubernetes/manifests/etcd\\.yaml$', out: '- --cert-file=/etc/kubernetes/pki/etcd/server.crt\n- --client-cert-auth=true\n- --key-file=/etc/kubernetes/pki/etcd/server.key\n- --listen-client-urls=https://127.0.0.1:2379,https://192.168.49.2:2379\n- --trusted-ca-file=/etc/kubernetes/pki/etcd/ca.crt', clue: true },
+        { label: 'cat /etc/kubernetes/manifests/etcd.yaml', re: '^cat /etc/kubernetes/manifests/etcd\\.yaml$', out: '- --cert-file=/etc/kubernetes/pki/etcd/server.crt\n- --client-cert-auth=true\n- --key-file=/etc/kubernetes/pki/etcd/server.key\n- --listen-client-urls=https://127.0.0.1:2379,https://192.168.49.2:2379\n- --trusted-ca-file=/etc/kubernetes/pki/etcd/ca.crt', clue: true },
         { label: 'crictl ps | grep etcd', re: '^crictl ps( \\| grep etcd)?$', out: 'a1b2c3d4e5f   registry.k8s.io/etcd:3.5.12-0   Running   etcd   0', clue: true },
         { label: 'kubectl get nodes', re: '^kubectl get nodes$', out: 'NAME           STATUS   ROLES           AGE   VERSION\ncontrolplane   Ready    control-plane   2d    v1.30.0' },
       ],
@@ -161,7 +161,7 @@ export const m104: Mission = {
   ],
   reward: { xp: 300, credits: 100, item: 'etcd-Schlüsselbund', lore: 'Du kennst jetzt den Schlüsselbund zum Gedächtnis von NEXUS: Endpoint, CA, Zertifikat, Schlüssel. Das Archiv ist geöffnet – für Backup und Restore.' },
   summary: [
-    '`etcdctl` spricht mit dem **laufenden** etcd (v3-API, ab 3.4 Standard); Offline-Dateiarbeit (Snapshot status/restore) übernimmt ab 3.5 **`etcdutl`** (die etcdctl-Varianten sind deprecated).',
+    '`etcdctl` spricht mit dem **laufenden** etcd (v3-API, ab 3.4 Standard); Offline-Dateiarbeit (Snapshot status/restore) übernimmt ab 3.5 `etcdutl` (die etcdctl-Varianten sind deprecated).',
     'TLS-Pflicht: `--endpoints=https://127.0.0.1:2379`, `--cacert`, `--cert`, `--key` – bei kubeadm unter `/etc/kubernetes/pki/etcd/`, abzulesen im Manifest `etcd.yaml`. Fehlt etwas: nur „context deadline exceeded“.',
     'Abfragen: `member list`, `endpoint health|status`, `get /registry/… --prefix --keys-only`. Nur **lesen**; Objekte liegen unter `/registry/<Art>/<Namespace>/<Name>`.',
     'Quelle: Pfade `/etc/etcd/…` gelten für Handinstallationen; die Typos der Quelle (`ETCD_API`) siehe Backup-Mission.',
