@@ -1,6 +1,6 @@
 /** Kumulative XP-Schwelle für ein Level (Level 1 = 0 XP). */
 export function xpForLevel(level: number): number {
-  return level <= 1 ? 0 : Math.round(60 * Math.pow(level - 1, 1.7))
+  return level <= 1 ? 0 : Math.round(150 * Math.pow(level - 1, 1.8))
 }
 export function levelFromXp(xp: number): number {
   let l = 1

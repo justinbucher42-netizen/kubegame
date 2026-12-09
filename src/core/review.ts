@@ -20,7 +20,8 @@ export function openMistakes(s: GameState) {
 }
 
 function pickTask(s: GameState, cid: string, used: Set<string>): Task | undefined {
-  const cand = tasksForConcept(cid).filter(t => !used.has(t.id))
+  // Nur Aufgaben, deren sämtliche Konzepte schon gelernt wurden – sonst würde man Ungelerntes abgefragt bekommen
+  const cand = tasksForConcept(cid).filter(t => !used.has(t.id) && t.concepts.every(c => s.cards[c]))
   if (!cand.length) return undefined
   // bevorzugt: einmal falsch beantwortete, danach am längsten nicht gestellte Aufgaben → Abwechslung
   const score = (t: Task) => (s.mistakes[t.id] && s.mistakes[t.id].resolved < s.mistakes[t.id].count ? -1e15 : 0) + (s.taskStats[t.id]?.last ?? 0)
@@ -38,7 +39,7 @@ export function buildReview(s: GameState, now: number, mode: ReviewMode, size = 
     shuffle(cross).slice(0, Math.ceil(size / 2)).forEach(add)
   }
   if (mode === 'weak') {
-    for (const m of openMistakes(s)) { const t = REVIEW_TASKS.find(t => t.id === m.taskId); add(t) }
+    for (const m of openMistakes(s)) { const t = REVIEW_TASKS.find(t => t.id === m.taskId); if (t && t.concepts.every(c => s.cards[c])) add(t) }
     for (const c of weakCards(s)) add(pickTask(s, c.conceptId, used))
   }
   for (const c of dueCards(s, now)) add(pickTask(s, c.conceptId, used))

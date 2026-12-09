@@ -61,6 +61,7 @@ function evalMeta(s: GameState, now: number): { ach: string[]; titles: string[] 
   const have = new Set(s.inventory)
   const titles: string[] = []
   for (const t of TITLES) if (t.check(s) && !have.has('title.' + t.id)) { s.inventory = [...s.inventory, 'title.' + t.id]; if (t.id !== 'Rekrut') titles.push(t.id) }
+  if (titles.length) s.profile.title = titles[titles.length - 1] // höchster neu verdienter Titel wird angelegt
   return { ach, titles }
 }
 
