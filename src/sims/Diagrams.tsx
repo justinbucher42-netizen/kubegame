@@ -104,7 +104,7 @@ function ServiceProxy() {
         <line x1="135" y1="110" x2="500" y2="110" stroke="#27405f" strokeDasharray="3 5" />
         <text x="350" y="205" textAnchor="middle" fontSize="11" className="fill-faint">Pod-Netzwerk (spannt alle Nodes auf)</text>
         {step >= 0 && <motion.circle r="8" fill="rgb(var(--accent-rgb))" initial={false} animate={{ cx: p.x + (step === 0 ? 50 : 0), cy: step === 1 || step === 2 ? 120 : 110 }} transition={{ duration: 0.8 }} />}
-        {step >= 2 && <text x={p.x} y={p.y - 20} textAnchor="middle" fontSize="11" className="fill-warn">dst: 10.32.0.15</text>}
+        {step >= 2 && <text x="350" y="28" textAnchor="middle" fontSize="12" className="fill-warn">Paketziel nach DNAT: 10.32.0.15</text>}
       </svg>
       <p className="text-sm text-dim min-h-10">{step < 0 ? 'Klicke „Paket senden“.' : caps[step]}</p>
       <div className="flex gap-2 mt-2">

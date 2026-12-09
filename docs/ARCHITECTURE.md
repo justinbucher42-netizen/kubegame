@@ -1,0 +1,53 @@
+# Architektur, Datenmodell, Plan
+
+## Stack
+Vite · React 19 · TypeScript (strict) · Tailwind CSS 4 · Framer Motion · lucide-react · zustand · react-router (HashRouter, läuft auf jedem statischen Hosting).
+
+## Modulstruktur
+```
+src/
+  core/        Spiellogik, UI-unabhängig und testbar
+    types.ts       Datenmodell (Inhalt + Spielstand)
+    srs.ts         Spaced-Repetition-Engine (Leiter + Ease, Wissensstatus)
+    review.ts      Queue-Bau: fällig / Schwächen / gemischte Prüfung
+    store.ts       zustand-Store: alle Mutationen, XP/Credits, Erfolge, Persistenz-Hook
+    storage.ts     StorageAdapter (localStorage), Schema-Version, Migration, Export/Import
+    unlock.ts      Freischaltlogik (Missionen → Boss → nächste Zone)
+    achievements.ts, skills.ts, shop.ts, progression.ts, sound.ts
+  content/     Inhalte (reine Daten)
+    sourceMap.ts   alle 90 Quellseiten + 18 Zonen (Lernziele, Stufe, Voraussetzungen)
+    z01/           Sektor 01: m11…m18.ts + boss.ts
+    index.ts       Registry – hier neue Zonen eintragen
+  sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI)
+  ui/          Seiten und Aufgaben-Engine (tasks.tsx: 10 Aufgabentypen)
+e2e/           Playwright-Durchläufe (Zone 1 komplett, SRS/Import/Export/Mobil)
+docs/          CONTENT_MAP.md (Inhaltsübersicht), dieses Dokument
+```
+
+## Neues Kapitel hinzufügen (3 Schritte)
+1. `src/content/zNN/mXY.ts` je Quellseite als `Mission` schreiben (Auftrag → Theorie-Karten → Aufgaben → Test → Belohnung) und `boss.ts` als `Boss`.
+2. In `src/content/index.ts` Missionen und Boss registrieren.
+3. `npm test` – der Inhaltstest prüft u. a.: eindeutige IDs, Quellbezug, ≥ 2 Aufgaben je Konzept (für Wiederholungsvarianten), Lösbarkeit jeder Aufgabe, ≥ 3 verschiedene Aufgabentypen je Boss.
+Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolge sind datengetrieben und brauchen keine Codeänderung.
+
+## Datenmodell (Auszug)
+* **Mission**: `id, zoneId, order, sourceId, difficulty, alert/briefing (Phase A), theory[] (B), challenges[] (C), quiz[] (D), concepts[], reward (E), summary[]`
+* **Task** (Union): `choice | multi | order | classify | terminal | yaml | fill | flow | diagnose | schedule` – jede mit `concepts[]`, `hint`, `explain`; Mehrkonzept-Aufgaben sind kapitelübergreifend.
+* **Concept**: `id, title, skill, summary` – die Einheit des Wissensstatus.
+* **Card** (Spaced Repetition je Konzept): `step, ease, intervalMin, due, reps, lapses, streak, seen, correct, wrong, firstLearned, lastReview`
+* **GameState** (persistiert, `schema: 1`): Profil, XP, Credits, `missions`, `bosses`, `cards`, `mistakes`, `taskStats`, `achievements`, `inventory`, `settings`, `log`, `streak`, `reviews`.
+
+## Spaced Repetition
+* Erstes Lernen in einer Mission → Status **Gerade gelernt**, erste Wiederholung nach **10 Min**.
+* Leiter bei richtigen Antworten: 10 Min → 1 Tag → 3 Tage → 7 Tage, danach `Intervall × Ease` (Ease 1,3–3,0).
+* Bewertung je Antwort: `good` (erster Versuch, ohne Hinweis), `hard` (richtig mit Hilfe/Fehlversuch: Ease sinkt, Intervall wächst kaum), `again` (Lösung gezeigt: Rückfall auf 10 Min, Ease −0,2, `lapses++`).
+* Status wird **nur aus Leistung abgeleitet**: *In Wiederholung* (≥ 1 erfolgreiche Wiederholung) → *Sicher* (Intervall ≥ 7 Tage, ≥ 3 Erfolge in Folge) → *Langfristig beherrscht* (≥ 30 Tage, ≥ 4 in Folge). Ein Rückfall setzt die Serie zurück.
+* Priorität: `(1 + Überfälligkeit) × Schwäche` (Rückfälle, Fehlerquote, niedriger Ease).
+* Review fragt nur Aufgaben, deren **alle** Konzepte bereits gelernt sind; wählt bevorzugt zuvor falsch beantwortete und lange nicht gestellte Aufgaben (Abwechslung).
+* Reale Wartezeiten lassen sich mit der „Zeitmaschine“ (Einstellungen) simulieren.
+
+## Persistenz & spätere Datenbank
+`StorageAdapter { load, save, clear }` kapselt den Speicher (aktuell localStorage mit rotierendem Backup-Slot, Flush bei `visibilitychange`/`beforeunload`). Eine DB-Variante implementiert nur dieses Interface; `GameState` ist ein einziges serialisierbares Objekt mit `schema`-Version und `migrate()`. Export/Import als JSON mit Validierung.
+
+## Entwicklungsphasen
+1. ✅ Analyse (Quelle gelesen, 90 Seiten erfasst) 2. ✅ Fundament (Design, Navigation, Dashboard, Karte, Profil, XP, Persistenz, Missionssystem) 3. ✅ Lernsystem (Aufgaben, Tests, SRS, Fehleranalyse, Wissensstatus) 4. ✅ Gameplay (Bosskampf, Skill Tree, Belohnungen, Simulationen für Sektor 01) 5. 🔶 Inhalte: **Sektor 01 vollständig (8 Missionen + Boss)**, Sektoren 02–18 erfasst, aber noch nicht übertragen 6. ✅ QA für Umgesetztes (Vitest + Playwright).

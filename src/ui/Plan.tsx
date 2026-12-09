@@ -13,7 +13,7 @@ export default function Plan() {
   const open = openMistakes(s); const weak = weakCards(s); const due = dueCards(s, now)
   // Verteilung der Fälligkeiten (nächste 7 Tage)
   const days = Array.from({ length: 8 }, (_, d) => ({ d, n: 0 }))
-  Object.values(s.cards).forEach(c => { const d = Math.floor((c.due - now) / 86_400_000); const k = c.due <= now ? 0 : Math.min(7, d + 1); days[k].n++ })
+  Object.values(s.cards).forEach(c => { const k = c.due <= now ? 0 : Math.min(7, Math.max(1, Math.ceil((c.due - now) / 86_400_000))); days[k].n++ })
   const max = Math.max(1, ...days.map(x => x.n))
   const all = Object.values(s.mistakes)
   return (
@@ -24,7 +24,7 @@ export default function Plan() {
       <Panel className="p-5">
         <div className="flex items-center gap-2 label mb-3"><CalendarClock size={13} />Fälligkeiten der nächsten Tage</div>
         <div className="flex items-end gap-2 h-24">{days.map(x => (
-          <div key={x.d} className="flex-1 flex flex-col items-center gap-1"><span className="text-xs mono text-dim">{x.n || ''}</span><div className={`w-full rounded-t ${x.d === 0 ? 'bg-warn' : 'bg-accent/60'}`} style={{ height: `${(x.n / max) * 100}%`, minHeight: x.n ? 4 : 1 }} /><span className="text-[10px] text-faint">{x.d === 0 ? 'jetzt' : x.d === 7 ? '7+ Tage' : `+${x.d} T.`}</span></div>))}</div>
+          <div key={x.d} className="flex-1 h-full flex flex-col items-center justify-end gap-1"><span className="text-xs mono text-dim">{x.n || ''}</span><div className={`w-full rounded-t ${x.d === 0 ? 'bg-warn' : 'bg-accent/60'}`} style={{ height: `${(x.n / max) * 100}%`, minHeight: x.n ? 4 : 1 }} /><span className="text-[10px] text-faint">{x.d === 0 ? 'jetzt' : x.d === 7 ? '7+ Tage' : `+${x.d} T.`}</span></div>))}</div>
         {due.length > 0 && <Link to="/review" className="btn btn-primary mt-4">{due.length} fällige Wiederholung{due.length > 1 ? 'en' : ''} starten</Link>}
       </Panel>
 
