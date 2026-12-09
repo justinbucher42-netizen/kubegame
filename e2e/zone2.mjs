@@ -65,8 +65,8 @@ if (!Object.keys(s2.achievements).length) throw new Error('keine Erfolge')
 
 // Zone 3 darf jetzt freigeschaltet, aber versiegelt sein
 await page.goto(BASE + '#/zone/z03'); await page.waitForLoadState('networkidle')
-await page.getByText('Noch nicht rekonstruiert').waitFor()
-log('✓ Sektor 3 freigeschaltet (versiegelt, noch ohne Inhalt)')
+await page.getByText('Services: Eine Adresse für flüchtige Pods').first().waitFor()
+log('✓ Sektor 3 freigeschaltet')
 
 // Skilltree, Codex, Karte
 await page.goto(BASE + '#/skills'); await page.waitForLoadState('networkidle'); await shot('z2-skills')

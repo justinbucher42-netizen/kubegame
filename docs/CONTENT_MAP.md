@@ -36,10 +36,10 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [1.13](https://smcgown.com/blog/kubernetes/1-13-services/) | Services | Grundlagen | ●●○○○ | Services entkoppeln Clients von Pods; NodePort | Service, NodePort, Selector | 1.9 |
-| ⬜ | [1.14](https://smcgown.com/blog/kubernetes/1-14-services-cluster-ip/) | Services: ClusterIP | Grundlagen | ●●○○○ | Interne Service-IP und Backend-Pools | ClusterIP, Endpoints | 1.13 |
-| ⬜ | [1.15](https://smcgown.com/blog/kubernetes/1-15-services-load-balancer/) | Services: LoadBalancer | Grundlagen | ●●○○○ | Externer Load Balancer in der Cloud | LoadBalancer | 1.13 |
-| ⬜ | [1.16](https://smcgown.com/blog/kubernetes/1-16-namespaces/) | Namespaces | Grundlagen | ●●○○○ | Isolation, DNS-Namen, ResourceQuota, Kontextwechsel | Namespace, ResourceQuota, FQDN | 1.13 |
+| ✅ | [1.13](https://smcgown.com/blog/kubernetes/1-13-services/) | Services | Grundlagen | ●●○○○ | Services entkoppeln Clients von Pods; NodePort | Service, NodePort, Selector | 1.9 |
+| ✅ | [1.14](https://smcgown.com/blog/kubernetes/1-14-services-cluster-ip/) | Services: ClusterIP | Grundlagen | ●●○○○ | Interne Service-IP und Backend-Pools | ClusterIP, Endpoints | 1.13 |
+| ✅ | [1.15](https://smcgown.com/blog/kubernetes/1-15-services-load-balancer/) | Services: LoadBalancer | Grundlagen | ●●○○○ | Externer Load Balancer in der Cloud | LoadBalancer | 1.13 |
+| ✅ | [1.16](https://smcgown.com/blog/kubernetes/1-16-namespaces/) | Namespaces | Grundlagen | ●●○○○ | Isolation, DNS-Namen, ResourceQuota, Kontextwechsel | Namespace, ResourceQuota, FQDN | 1.13 |
 
 ## Sektor 4 · Declarative Ops – apply, kubeadm & die Kunst des Wunschzustands
 

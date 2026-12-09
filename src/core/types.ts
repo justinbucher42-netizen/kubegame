@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
-  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns'
+  | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow'
 
 export interface TheoryPage {
   title: string
@@ -95,6 +95,7 @@ export type LabGoal =
   | { t: 'ran'; re: string }                                   // Befehl (Regex) wurde ausgeführt
   | { t: 'svc'; name: string; type?: string; port?: number; targetPort?: number; nodePort?: number; ns?: string }
   | { t: 'noSvc'; name: string; ns?: string }
+  | { t: 'annotated'; name: string; has: boolean; ns?: string }  // last-applied-configuration vorhanden?
   | { t: 'endpoints'; svc: string; n: number; ns?: string }    // Anzahl Backend-Pods eines Service
   | { t: 'ns'; name: string }                                  // Namespace existiert
   | { t: 'noNs'; name: string }
@@ -109,7 +110,7 @@ export interface LabSeed {
   services?: { name: string; ns?: string; type?: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort?: number; nodePort?: number; selector: Record<string, string> }[]
   quotas?: { name: string; ns: string; pods: number }[]
   ctxNs?: string
-  files?: Record<string, { text: string; kind: 'Deployment'; name: string; image: string; replicas: number }>
+  files?: Record<string, { text: string; kind: 'Deployment'; name?: string; image?: string; replicas?: number }>
 }
 export interface LabTask extends TaskBase {
   kind: 'lab'

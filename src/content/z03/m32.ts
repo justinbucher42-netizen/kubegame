@@ -31,7 +31,7 @@ export const m32: Mission = {
         ] },
         { t: 'code', lang: 'bash', code: 'kubectl get endpoints backend\nkubectl describe service backend\nkubectl get pods --show-labels' },
         { t: 'callout', kind: 'internal', title: 'Was passiert intern', md: 'Ein Controller beobachtet Service und Pods und pflegt die Endpoints (**EndpointSlices**). kube-proxy auf jedem Node übersetzt die ClusterIP anhand dieser Endpoints in Pod-IPs. Fehlt der Endpoint, gibt es kein Ziel für die Weiterleitung.' },
-        { t: 'callout', kind: 'best', title: 'Einordnung', md: 'Die Quelle erwähnt nur `kubectl get services`. In der Praxis ist **`get endpoints` / `describe service`** das wichtigste Debug-Werkzeug für Services. Auch `kubectl expose` erzeugt Services aus bestehenden Deployments – mit automatisch passendem Selektor.' },
+        { t: 'callout', kind: 'best', title: 'Einordnung', md: 'Die Quelle erwähnt nur `kubectl get services`. In der Praxis ist **get endpoints / describe service** das wichtigste Debug-Werkzeug für Services. Auch `kubectl expose` erzeugt Services aus bestehenden Deployments – mit automatisch passendem Selektor.' },
       ],
     },
   ],

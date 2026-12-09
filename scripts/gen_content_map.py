@@ -8,7 +8,7 @@ out=["# Inhaltsübersicht der Lernquelle\n","Quelle: https://smcgown.com/blog/ku
 "Befund zur Struktur: Die Quelle besteht aus **10 Kapiteln mit 90 Seiten** (89 nummerierte Seiten 1.1–10.1 plus „Kubernetes For Dummies“), nicht aus 18 Kapiteln à 5 Seiten. Um das gewünschte Spielkonzept (18 Zonen/Bosse) umzusetzen, wurden die Kapitel an Themengrenzen auf **18 Sektoren** verteilt (z. B. Kapitel 1 → 4 Sektoren, Kapitel 6 → 4 Sektoren, Kapitel 8 → 2 Sektoren). Die Zuordnung steht unten und in `src/content/sourceMap.ts`.\n",
 "Lernziele, Konzepte, Schwierigkeit und Voraussetzungen wurden aus den Seitenüberschriften und -inhalten abgeleitet. Für bereits umgesetzte Seiten (Sektor 01) wurde der Seitentext vollständig gelesen und fachlich geprüft; Abweichungen/Präzisierungen gegenüber der Quelle sind dort im Spiel als „Quelle & Einordnung“ gekennzeichnet. Für die übrigen Seiten gilt: Struktur und Lernziele sind erfasst, **die Seiten werden vor der Umsetzung vollständig gelesen** und erst dann in Missionen übertragen.\n",
 "Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in eine Mission übertragen.\n"]
-done={'1.1','1.2','1.3','1.4','1.5','1.6','1.7','1.8','0.0','1.9','1.10','1.11','1.12'}
+done={'1.1','1.2','1.3','1.4','1.5','1.6','1.7','1.8','0.0','1.9','1.10','1.11','1.12','1.13','1.14','1.15','1.16'}
 for zid,idx,t,sub,sec in zones:
     out.append(f"\n## Sektor {idx} · {t} – {sub}\n")
     out.append("| Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |\n|---|---|---|---|---|---|---|---|")

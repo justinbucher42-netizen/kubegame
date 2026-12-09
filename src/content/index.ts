@@ -3,13 +3,14 @@ import { ZONES, SOURCE_PAGES } from './sourceMap'
 import { z01Missions, z01Boss } from './z01'
 import { z02Missions, z02Boss } from './z02'
 import { z03Missions, z03Boss } from './z03'
+import { z04Missions, z04Boss } from './z04'
 
 /**
  * Neue Kapitel hinzufügen: Datei content/zNN/ anlegen (Missionen + Boss) und hier eintragen.
  * Alles Weitere (Karte, Freischaltung, SRS, Review, Skilltree) ist datengetrieben.
  */
-export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions]
-export const BOSSES: Boss[] = [z01Boss, z02Boss, z03Boss]
+export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions, ...z04Missions]
+export const BOSSES: Boss[] = [z01Boss, z02Boss, z03Boss, z04Boss]
 
 export { ZONES, SOURCE_PAGES }
 export const zoneById = (id: string): Zone => ZONES.find(z => z.id === id)!

@@ -1,0 +1,178 @@
+import type { Mission } from '../../core/types'
+
+export const m43: Mission = {
+  id: 'm-4-3', zoneId: 'z04', order: 3, title: 'kubeadm: Einen Cluster selbst bauen', sourceId: '1.19', difficulty: 3, minutes: 25,
+  alert: 'WERKSTATT-DISTRIKT · Ein neuer Cluster soll auf drei blanken Servern entstehen. Der Worker ist „joined“ – und trotzdem NotReady. Und das Join-Token von gestern funktioniert nicht mehr.',
+  briefing: 'minikube war ein Spielzeug; echte Cluster bootstrappt man häufig mit kubeadm. Du lernst, was kubeadm tut (und was nicht), wie init, join und das Pod-Netzwerk zusammenspielen, warum Tokens ablaufen und wo die Quelle veraltet ist.',
+  concepts: [
+    { id: 'kubeadm.role', title: 'Rolle von kubeadm', skill: 'operations', summary: 'kubeadm bootstrappt Cluster (init, join, upgrade) mit sicheren Standardwerten. Es installiert **keine** Container-Runtime, kein kubelet, kein Pod-Netzwerk und provisioniert keine Server.' },
+    { id: 'kubeadm.init', title: 'kubeadm init: Control Plane', skill: 'architecture', summary: 'init führt Preflight-Checks aus, erzeugt Zertifikate und kubeconfigs, startet etcd, kube-apiserver, kube-controller-manager und kube-scheduler als Static Pods und gibt den join-Befehl aus. `admin.conf` wird nach `~/.kube/config` kopiert.' },
+    { id: 'kubeadm.join', title: 'kubeadm join: Nodes aufnehmen', skill: 'operations', summary: 'Der Worker authentifiziert sich per Bootstrap-Token und prüft den Control Plane per CA-Zertifikat-Hash. Tokens laufen nach 24 h ab; `kubeadm token create --print-join-command` erzeugt einen neuen Befehl.' },
+    { id: 'kubeadm.cni', title: 'Pod-Netzwerk (CNI) nach init', skill: 'networking', summary: 'Ohne CNI-Plugin bleiben Nodes NotReady und CoreDNS Pending. `--pod-network-cidr` muss zum gewählten CNI passen.' },
+    { id: 'kubeadm.upgrade', title: 'Upgrades und Konfiguration', skill: 'operations', summary: '`kubeadm upgrade plan/apply` aktualisiert den Control Plane Minor-Version für Minor-Version; kubelet und kubectl werden separat aktualisiert. Konfiguration über `--config` (ClusterConfiguration/InitConfiguration), gespeichert im ConfigMap `kubeadm-config`.' },
+  ],
+  theory: [
+    {
+      title: 'Was kubeadm ist – und was nicht', level: 'basics',
+      blocks: [
+        { t: 'callout', kind: 'why', title: 'Das Problem', md: 'Ein Cluster besteht aus Control-Plane-Komponenten, Zertifikaten, Konfigurationen und Nodes. Von Hand ist das Dutzende Schritte mit vielen Fehlerquellen (Abschnitt „Kubernetes the hard way“). **kubeadm** automatisiert genau das: ein konsistenter, bewährter Ablauf für **init**, **join** und **upgrade** – Teil des Kubernetes-Projekts.' },
+        { t: 'compare', head: ['kubeadm macht …', 'kubeadm macht … nicht'], rows: [
+          ['Control Plane initialisieren (`init`)', 'Server/VMs bereitstellen (Cloud, Terraform, Vagrant)'],
+          ['Nodes aufnehmen (`join`)', 'Container-Runtime (containerd/CRI-O) installieren'],
+          ['Zertifikate, kubeconfigs, Tokens erzeugen', 'kubelet, kubeadm, kubectl installieren'],
+          ['Upgrades koordinieren (`upgrade`)', 'Ein Pod-Netzwerk (CNI) installieren'],
+          ['Sichere Standardwerte setzen', 'Monitoring, Backups, Ingress, Storage einrichten'],
+        ] },
+        { t: 'callout', kind: 'source', title: 'Präzisierung zur Quelle', md: 'Die Quelle spricht vom „Master-Node“. Heute heißt das **Control-Plane-Node** (der Begriff „master“ ist in Kubernetes ersetzt). Zudem listet sie „Networking Configuration“ als kubeadm-Funktion: kubeadm **setzt nur den Pod-CIDR** (`--pod-network-cidr`) – das **CNI-Plugin installierst du selbst**.' },
+      ],
+    },
+    {
+      title: 'kubeadm init: Der Control Plane entsteht', level: 'basics',
+      blocks: [
+        { t: 'diagram', id: 'kubeadm-flow', caption: 'Gehe die Etappen durch und beobachte Node-Status und Komponenten.' },
+        { t: 'code', lang: 'bash', caption: 'Beispielablauf (Control-Plane-Node)', code: 'sudo kubeadm init --pod-network-cidr=10.244.0.0/16   # CIDR passend zum CNI wählen\nmkdir -p $HOME/.kube\nsudo cp -i /etc/kubernetes/admin.conf $HOME/.kube/config\nsudo chown $(id -u):$(id -g) $HOME/.kube/config\nkubectl get nodes     # control-plane: NotReady, bis ein CNI installiert ist' },
+        { t: 'callout', kind: 'internal', title: 'Was init tatsächlich erzeugt', md: '**Zertifikate** in `/etc/kubernetes/pki`, **kubeconfig-Dateien** (`admin.conf`, `kubelet.conf` …) und **Static-Pod-Manifeste** in `/etc/kubernetes/manifests` für etcd, kube-apiserver, kube-controller-manager und kube-scheduler. Das **kubelet** liest diesen Ordner und startet die Pods selbst – ein Henne-Ei-Problem, gelöst ohne laufenden API-Server (vgl. Sektor 1). Danach werden kube-proxy und CoreDNS als Add-ons installiert.' },
+        { t: 'callout', kind: 'pitfall', title: 'Pod-CIDR muss zum CNI passen', md: 'Das Beispiel der Quelle nutzt `192.168.0.0/16` (Standard von Calico). **Flannel** erwartet `10.244.0.0/16`; Cilium und andere haben eigene Standardwerte. Der Pod-CIDR darf nicht mit dem Netz deiner Nodes oder Services überlappen. Prüfe bei deinem CNI die Dokumentation.' },
+      ],
+    },
+    {
+      title: 'join, Token und Zertifikate', level: 'basics',
+      blocks: [
+        { t: 'code', lang: 'bash', code: '# Auf dem Worker (Befehl stammt aus der Ausgabe von kubeadm init)\nsudo kubeadm join 10.0.0.10:6443 --token abcdef.0123456789abcdef \\\n  --discovery-token-ca-cert-hash sha256:<hash>\n\n# Token abgelaufen? Auf dem Control Plane einen neuen Befehl erzeugen:\nkubeadm token create --print-join-command\nkubeadm token list' },
+        { t: 'text', md: 'Der **Bootstrap-Token** authentifiziert den neuen Node (Standardgültigkeit **24 Stunden**). Der **CA-Zertifikat-Hash** sorgt dafür, dass der Worker den richtigen Control Plane erwischt (Schutz gegen einen untergeschobenen API-Server). Danach erhält der kubelet des Workers eigene Zertifikate (TLS Bootstrapping). Das Thema Zertifikate behandeln Sektor 11 und 12 ausführlich.' },
+        { t: 'callout', kind: 'best', title: 'Sicher by default', md: 'Das Join-Token ist ein Geheimnis auf Zeit: kurzlebig halten, nicht in Tickets/Chats posten. `admin.conf` gewährt Voll-Admin-Rechte – nicht verteilen; für weitere Personen eigene Zugänge (RBAC, Sektor 13) anlegen.' },
+      ],
+    },
+    {
+      title: 'Pod-Netzwerk, Konfiguration, Upgrade', level: 'advanced',
+      blocks: [
+        { t: 'text', md: 'Nach `init` und `join` sind die Nodes **NotReady**, bis ein **CNI-Plugin** (Container Network Interface) die Pod-Vernetzung herstellt. Typische Auswahl: Calico, Flannel, Cilium. CoreDNS-Pods bleiben bis dahin `Pending`.' },
+        { t: 'code', lang: 'bash', code: 'kubectl apply -f <manifest-des-gewaehlten-cni>.yaml   # URL/Version der CNI-Dokumentation entnehmen\nkubectl get nodes\nkubectl get pods -n kube-system' },
+        { t: 'callout', kind: 'source', title: 'Veraltet in der Quelle', md: '(1) Die Quelle nennt **Weave** als Beispiel – das Weaveworks-Projekt ist eingestellt, Weave Net wird nicht mehr gepflegt; nimm Calico, Flannel oder Cilium. (2) Die Calico-URL `docs.projectcalico.org/manifests/calico.yaml` ist veraltet; die aktuelle Installationsanleitung steht in der Calico-Dokumentation. (3) Die Quelle erwähnt eine Konfigurationsdatei `/etc/kubernetes/kubeadm.conf`. Diesen festen Pfad gibt es nicht: Du übergibst eine Datei mit `--config` selbst (Name frei). Die Cluster-Konfiguration liegt im Cluster im ConfigMap `kubeadm-config` (Namespace `kube-system`); das kubelet hat eine eigene Konfiguration (`/var/lib/kubelet/config.yaml`). (4) Das Beispiel installiert nichts weiter („Add-ons“) – kube-proxy und CoreDNS bringt `init` selbst mit.' },
+        { t: 'code', lang: 'yaml', caption: 'Beispiel für eine kubeadm-Konfiguration (Versionen deiner kubeadm-Installation prüfen: `kubeadm config print init-defaults`)', code: 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: ClusterConfiguration\nkubernetesVersion: v1.31.0\nnetworking:\n  podSubnet: 10.244.0.0/16\n  serviceSubnet: 10.96.0.0/12' },
+        { t: 'text', md: '`kubeadm init --config kubeadm-config.yaml` nutzt die Datei. **Upgrades**: `kubeadm upgrade plan` zeigt verfügbare Versionen, `kubeadm upgrade apply v1.xx.y` aktualisiert den ersten Control Plane; weitere Nodes mit `kubeadm upgrade node`; **kubelet und kubectl** werden separat per Paketmanager aktualisiert. Es wird **eine Minor-Version nach der anderen** gegangen (1.30 → 1.31 → 1.32), niemals Minor-Versionen überspringen. Details in Sektor 10.' },
+        { t: 'callout', kind: 'pitfall', title: 'Versionen sauber halten', md: 'Die kubelet-Version darf nicht neuer sein als der API-Server; kubectl darf eine Minor-Version abweichen. Plane Node-Updates mit `kubectl drain`/`uncordon` (Sektor 10).' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm43-c1', kind: 'classify', concepts: ['kubeadm.role'],
+      prompt: 'Was übernimmt kubeadm – und was musst du selbst erledigen?',
+      categories: ['Macht kubeadm', 'Musst du selbst tun'],
+      items: [
+        { text: 'Zertifikate für den Control Plane erzeugen', cat: 0, why: 'Teil von `kubeadm init`.' },
+        { text: 'Static-Pod-Manifeste für etcd und API-Server anlegen', cat: 0, why: 'Ebenfalls `init`.' },
+        { text: 'Worker per `join` in den Cluster aufnehmen', cat: 0, why: 'Dafür gibt es `kubeadm join`.' },
+        { text: 'containerd auf jedem Node installieren', cat: 1, why: 'Die Container-Runtime muss vorher da sein.' },
+        { text: 'Ein CNI-Plugin wie Calico oder Flannel installieren', cat: 1, why: 'kubeadm setzt nur den Pod-CIDR – das Plugin installierst du.' },
+        { text: 'Die Server (VMs) bereitstellen', cat: 1, why: 'kubeadm startet keine Server.' },
+        { text: 'Cluster-Upgrades koordinieren', cat: 0, why: '`kubeadm upgrade`.' },
+      ],
+      hint: 'kubeadm bootstrappt Kubernetes, nicht die Infrastruktur darunter.',
+      explain: 'kubeadm: init, join, upgrade, Zertifikate, Static Pods. Eigene Aufgabe: Server, Runtime, kubelet-Pakete, CNI.',
+    },
+    {
+      id: 'm43-c2', kind: 'order', concepts: ['kubeadm.init', 'kubeadm.join', 'kubeadm.cni'],
+      prompt: 'Bringe die Schritte zum Aufbau eines Clusters mit kubeadm in die richtige Reihenfolge.',
+      items: ['Runtime, kubelet, kubeadm, kubectl auf allen Nodes installieren', '`kubeadm init` auf dem Control-Plane-Node', '`admin.conf` nach `~/.kube/config` kopieren', 'CNI-Plugin per `kubectl apply` installieren', '`kubeadm join` auf den Workern', '`kubectl get nodes` – alle Nodes Ready'],
+      hint: 'Erst Voraussetzungen, dann Control Plane, dann kubectl-Zugang, Netzwerk und Worker.',
+      explain: 'Je nach Anleitung kann das CNI vor oder nach dem Join installiert werden; entscheidend ist, dass es **vor** der Ready-Kontrolle da ist. Ready erreichen Nodes erst mit CNI.',
+    },
+    {
+      id: 'm43-c3', kind: 'terminal', concepts: ['kubeadm.join'],
+      prompt: 'Das Join-Token von gestern ist abgelaufen. Du bist auf dem Control-Plane-Node. Erzeuge einen **neuen Token samt fertigem `kubeadm join`-Befehl**.',
+      accept: ['^(sudo )?kubeadm token create --print-join-command$'],
+      example: 'kubeadm token create --print-join-command',
+      output: 'kubeadm join 10.0.0.10:6443 --token 5didvk.d09sbcov8ph2amjw --discovery-token-ca-cert-hash sha256:3c9a…e41',
+      near: [{ re: '^(sudo )?kubeadm token list$', msg: '`token list` zeigt vorhandene Tokens (mit Ablauf) – erzeugt aber keinen neuen und keinen join-Befehl.' }, { re: '^(sudo )?kubeadm init', msg: '`init` wäre ein Neuaufbau des Control Planes – auf einem laufenden Cluster nie nötig, um ein Token zu erzeugen.' }],
+      hint: 'Unterbefehl `token`, Aktion `create`, ein Flag liefert die fertige join-Zeile.',
+      explain: '`kubeadm token create --print-join-command` erzeugt einen Token (Standard 24 h) und druckt den kompletten Befehl, inklusive CA-Hash.',
+    },
+    {
+      id: 'm43-c4', kind: 'terminal', concepts: ['kubeadm.init', 'kubeadm.cni'],
+      prompt: 'Du installierst **Flannel**, das den Pod-Bereich `10.244.0.0/16` erwartet. Initialisiere den Control Plane mit passendem Pod-CIDR.',
+      accept: ['^(sudo )?kubeadm init --pod-network-cidr[= ]10\\.244\\.0\\.0/16$'],
+      example: 'sudo kubeadm init --pod-network-cidr=10.244.0.0/16',
+      output: 'Your Kubernetes control-plane has initialized successfully!\n\nTo start using your cluster, you need to run the following as a regular user:\n  mkdir -p $HOME/.kube …\n\nThen you can join any number of worker nodes by running the following on each as root:\nkubeadm join 10.0.0.10:6443 --token … --discovery-token-ca-cert-hash sha256:…',
+      near: [{ re: '^(sudo )?kubeadm init$', msg: 'Ohne `--pod-network-cidr` kennt kubeadm den Pod-Bereich nicht – Flannel würde nicht richtig starten.' }, { re: 'pod-network-cidr[= ]192\\.168\\.0\\.0/16', msg: 'Das ist der Calico-Standard aus der Quelle. Flannel erwartet 10.244.0.0/16.' }],
+      hint: 'Flag `--pod-network-cidr=<Netz>`.',
+      explain: 'Der CIDR muss zum CNI passen: Flannel 10.244.0.0/16 (Standardmanifest), Calico üblicherweise 192.168.0.0/16.',
+    },
+    {
+      id: 'm43-c5', kind: 'yaml', concepts: ['kubeadm.upgrade', 'kubeadm.init'],
+      prompt: 'Diese kubeadm-Konfiguration wird beim `init` abgelehnt bzw. ignoriert. Finde die drei Fehler.',
+      code: 'apiVersion: v1\nkind: ClusterConfig\nkubernetesVersion: v1.31.0\nnetworking:\n  podCidr: 10.244.0.0/16',
+      bugs: [
+        { line: 1, why: 'Die API-Gruppe von kubeadm lautet `kubeadm.k8s.io/<Version>` (z. B. `v1beta4`).', fixes: ['apiVersion: v1', 'apiVersion: kubeadm.k8s.io/v1beta4', 'apiVersion: apps/v1'], fix: 1 },
+        { line: 2, why: 'Der Typ heißt `ClusterConfiguration`.', fixes: ['kind: ClusterConfig', 'kind: ClusterConfiguration', 'kind: Cluster'], fix: 1 },
+        { line: 5, why: 'Das Feld heißt `podSubnet` (unter `networking`).', fixes: ['  podCidr: 10.244.0.0/16', '  podSubnet: 10.244.0.0/16', '  pods: 10.244.0.0/16'], fix: 1 },
+      ],
+      hint: 'API-Gruppe, Typname, Feldname unter `networking`.',
+      explain: '`kubeadm.k8s.io/v1beta4`, `ClusterConfiguration`, `networking.podSubnet`. Die unterstützte Version hängt von deinem kubeadm ab (`kubeadm config print init-defaults`).',
+    },
+    {
+      id: 'm43-c6', kind: 'fill', concepts: ['kubeadm.join', 'kubeadm.init'],
+      prompt: 'Ergänze die Sicherheitsmechanismen beim Beitritt eines Workers.',
+      template: 'Der Worker authentifiziert sich mit dem {0}, der standardmäßig {1} gültig ist. Mit dem {2} stellt er sicher, dass er mit dem richtigen Control Plane spricht.',
+      blanks: [
+        { options: ['Bootstrap-Token', 'admin.conf', 'etcd-Passwort'], correct: 0, why: 'Der Token ist ein kurzlebiges Beitrittsgeheimnis.' },
+        { options: ['24 Stunden', '1 Jahr', '10 Minuten'], correct: 0, why: 'Standard: 24 Stunden.' },
+        { options: ['CA-Zertifikat-Hash', 'Node-Namen', 'Pod-CIDR'], correct: 0, why: '`--discovery-token-ca-cert-hash` prüft die Identität des API-Servers.' },
+      ],
+      hint: 'Zugangsgeheimnis auf Zeit und Identitätsnachweis des Servers.',
+      explain: 'Token (Authentifizierung des Workers, 24 h) + CA-Hash (Authentizität des Control Planes).',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm43-q1', kind: 'diagnose', concepts: ['kubeadm.cni', 'kubeadm.join'],
+      prompt: 'Der Worker `w-01` ist per `kubeadm join` beigetreten, `kubectl get nodes` zeigt aber alle Nodes als **NotReady**. Finde die Ursache.',
+      scenario: 'Frischer Cluster, `kubeadm init` und `join` liefen ohne Fehler. Du hast noch nichts weiter installiert.',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl get nodes', re: '^kubectl get nodes?$', out: 'NAME   STATUS     ROLES           AGE   VERSION\ncp-01  NotReady   control-plane   9m    v1.31.0\nw-01   NotReady   <none>          2m    v1.31.0', clue: true },
+        { label: 'kubectl get pods -n kube-system', re: '^kubectl get pods? -n kube-system$', out: 'NAME                            READY   STATUS    RESTARTS   AGE\ncoredns-7c65d6cfc9-4xk2p        0/1     Pending   0          9m\ncoredns-7c65d6cfc9-9m8qz        0/1     Pending   0          9m\netcd-cp-01                      1/1     Running   0          9m\nkube-apiserver-cp-01            1/1     Running   0          9m\nkube-proxy-5kq2d                1/1     Running   0          9m', clue: true },
+        { label: 'kubectl describe node w-01', re: '^kubectl describe nodes? w-01$', out: 'Conditions:\n  Ready  False  KubeletNotReady  container runtime network not ready: NetworkReady=false reason:NetworkPluginNotReady message:Network plugin returns error: cni plugin not initialized', clue: true },
+        { label: 'kubectl get tokens', re: '^kubectl get tokens?$', out: 'error: the server doesn\'t have a resource type "tokens"' },
+      ],
+      question: 'Was fehlt?',
+      options: [
+        { text: 'Ein CNI-Plugin (Pod-Netzwerk) wurde noch nicht installiert.', why: '' },
+        { text: 'Der Join-Token ist abgelaufen.', why: 'Der Worker ist ja beigetreten (er wird gelistet).' },
+        { text: 'Der API-Server läuft nicht.', why: '`kube-apiserver` ist `Running`.' },
+        { text: 'etcd ist ausgefallen.', why: '`etcd-cp-01` ist `Running`.' },
+      ],
+      correct: 0, hint: 'Lies die Meldung in `describe node` und den Status von CoreDNS.', explain: '„cni plugin not initialized“ + CoreDNS Pending = kein CNI. Plugin installieren (Pod-CIDR passend!) – danach werden Nodes Ready.',
+    },
+    {
+      id: 'm43-q2', kind: 'multi', concepts: ['kubeadm.upgrade', 'kubeadm.role'],
+      prompt: 'Welche Aussagen zu kubeadm sind korrekt?',
+      options: [
+        { text: 'Minor-Versionen werden nacheinander aktualisiert (nicht überspringen).', correct: true, why: 'Z. B. 1.30 → 1.31 → 1.32.' },
+        { text: 'kubelet und kubectl werden separat per Paketmanager aktualisiert.', correct: true, why: '`kubeadm upgrade` betrifft die Control-Plane-Komponenten und Konfiguration.' },
+        { text: 'kubeadm installiert die Container-Runtime auf den Nodes.', correct: false, why: 'Die Runtime ist Voraussetzung.' },
+        { text: 'Die Konfigurationsdatei liegt immer unter `/etc/kubernetes/kubeadm.conf`.', correct: false, why: 'Du übergibst sie mit `--config`; die Cluster-Konfiguration liegt im ConfigMap `kubeadm-config`.' },
+      ],
+      hint: 'Zwei Aussagen stimmen mit der Praxis, zwei mit Missverständnissen.',
+      explain: 'Upgrade-Disziplin (Minor für Minor) und getrennte kubelet/kubectl-Updates; keine Runtime-Installation und kein fester Konfigpfad.',
+    },
+    {
+      id: 'm43-q3', kind: 'choice', concepts: ['kubeadm.init', 'kubeadm.role'],
+      prompt: 'Warum kann `kubeadm init` den Control Plane starten, obwohl noch kein API-Server existiert, der Pods schedulen könnte?',
+      options: [
+        { text: 'kubeadm legt Static-Pod-Manifeste ab; das kubelet startet diese Pods direkt, ohne API-Server.', why: '' },
+        { text: 'Der Scheduler startet sich selbst, ohne etcd.', why: 'Alle Komponenten brauchen den bereits laufenden Bootstrap per kubelet.' },
+        { text: 'kubeadm startet einen temporären Cloud-Dienst.', why: 'kubeadm braucht keinen Cloud-Dienst.' },
+        { text: 'minikube übernimmt im Hintergrund.', why: 'minikube ist ein anderes Werkzeug.' },
+      ],
+      correct: 0, hint: 'Denke an Sektor 1: Wer startet Pods, ohne dass der Scheduler läuft?', explain: 'Static Pods: das kubelet liest `/etc/kubernetes/manifests` und startet die Control-Plane-Pods selbst.',
+    },
+  ],
+  reward: { xp: 200, credits: 55, item: 'Bootstrap-Schlüssel', lore: 'Der Cluster steht – nicht aus Zauberei, sondern aus Zertifikaten, Static Pods und einem kurzlebigen Token. Aus dem Hintergrund meldet sich eine Maschine, die alle Manifeste kennt und trotzdem Fehler baut: der Drift-Dämon.' },
+  summary: [
+    'kubeadm bootstrappt Cluster (`init`, `join`, `upgrade`); Server, Runtime, kubelet-Pakete und CNI sind **deine** Aufgabe.',
+    '`init`: Zertifikate, kubeconfigs, Static Pods (etcd, apiserver, controller-manager, scheduler). `join`: Token (24 h) + CA-Hash; neuer Befehl: `kubeadm token create --print-join-command`.',
+    'Ohne CNI bleiben Nodes NotReady. `--pod-network-cidr` muss zum CNI passen. Upgrade: `kubeadm upgrade plan/apply`, Minor für Minor; Quelle veraltet bei Weave, Calico-URL, `kubeadm.conf`-Pfad.',
+  ],
+}

@@ -7,7 +7,7 @@ import type { LabGoal, LabSeed } from './types'
 
 export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number }
 export interface SRs { name: string; ns: string; deploy: string | null; image: string; replicas: number; selector: Record<string, string>; labels: Record<string, string>; created: number }
-export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number }
+export interface SDeploy { name: string; ns: string; image: string; container: string; replicas: number; labels: Record<string, string>; created: number; /** Last-applied-configuration (nur gesetzt durch apply bzw. create --save-config) */ applied?: { image: string; replicas?: number } }
 export interface SSvc { name: string; ns: string; type: 'ClusterIP' | 'NodePort' | 'LoadBalancer'; port: number; targetPort: number; nodePort?: number; selector: Record<string, string>; clusterIP: string; created: number }
 export interface SQuota { name: string; ns: string; pods: number }
 export interface SimState {
@@ -25,6 +25,14 @@ function hashStr(s: string, len: number, salt = 0): string {
   let out = ''
   for (let i = 0; i < len; i++) { for (const c of s + i) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; out += ALNUM[h % ALNUM.length] }
   return out
+}
+/** Liest die wenigen Felder, die der Simulator kennt, aus dem Manifest-Text (Fallback: vorgegebene Felder). */
+function parseFile(f: NonNullable<LabSeed['files']>[string]): { name: string; image: string; replicas: number | undefined } {
+  const t = f.text ?? ''
+  const name = /^\s{2}name:\s*(\S+)/m.exec(t)?.[1] ?? f.name ?? 'unnamed'
+  const image = /image:\s*(\S+)/.exec(t)?.[1] ?? f.image ?? 'nginx'
+  const r = /^\s*replicas:\s*(\d+)/m.exec(t)
+  return { name, image, replicas: r ? Number(r[1]) : (t.includes('replicas') ? undefined : f.replicas) }
 }
 const baseName = (img: string) => img.split('/').pop()!.split(':')[0]
 const SYS_NS = ['default', 'kube-node-lease', 'kube-public', 'kube-system']
@@ -122,6 +130,12 @@ export function run(st: SimState, raw: string): Result {
     return { out: 'Dieser minikube-Befehl ist im Simulator nicht verfügbar.', err: true }
   }
   if (args[0] === 'cat' && args[1]) { const f = st.files[args[1]]; return f ? { out: f.text } : { out: `cat: ${args[1]}: No such file or directory`, err: true } }
+  if (args[0] === 'sed' && args[1] === '-i') {
+    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const f = st.files[args[3]]
+    if (!m || !f) return { out: 'Nutzung im Labor: sed -i \'s/ALT/NEU/\' DATEI', err: true }
+    if (!f.text.includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${args[3]} nicht vor (Datei unverändert)`, err: true }
+    f.text = f.text.split(m[1]).join(m[2]); return { out: '' }
+  }
   if (args[0] === 'ls') return { out: Object.keys(st.files).join('  ') }
   if (args[0] === 'curl') return curl(st, args.slice(1))
   if (args[0] !== 'kubectl') return { out: `${args[0]}: Befehl nicht verfügbar. In diesem Labor nutzt du kubectl (und curl).`, err: true }
@@ -163,6 +177,11 @@ export function run(st: SimState, raw: string): Result {
       const sysRows = sys ? SYSTEM.map(n => [...(all ? ['kube-system'] : []), n, '1/1', 'Running', '0', '2d', ...(wide ? ['10.244.0.2', 'minikube'] : [])]) : []
       const usr = ns === 'kube-system' && !all ? [] : list.map(p => [...nsCol(p), p.name, '1/1', 'Running', String(p.restarts), age(st, p.created), ...(wide ? [p.ip, p.node] : []), ...(showLabels ? [lbl(p.labels)] : [])])
       return { out: table([hdr, ...usr, ...sysRows]) }
+    }
+    if ((kind === 'deployment' || kind === 'deploy') && /(^|\s)(-o|--output)(=|\s)?yaml(\s|$)/.test(rest.join(' '))) {
+      const d = inNs(st.deploys).find(d => d.name === rest[1]); if (!d) return { out: `Error from server (NotFound): deployments.apps "${rest[1] ?? ''}" not found`, err: true }
+      const ann = d.applied ? `\n  annotations:\n    kubectl.kubernetes.io/last-applied-configuration: |\n      {"spec":{${d.applied.replicas !== undefined ? `"replicas":${d.applied.replicas},` : ''}"template":{"spec":{"containers":[{"image":"${d.applied.image}","name":"${d.container}"}]}}}}` : ''
+      return { out: `apiVersion: apps/v1\nkind: Deployment\nmetadata:${ann}\n  name: ${d.name}\n  namespace: ${d.ns}\nspec:\n  replicas: ${d.replicas}\n  template:\n    spec:\n      containers:\n      - image: ${d.image}\n        name: ${d.container}\nstatus:\n  availableReplicas: ${podsOfDeploy(st, d).length}` }
     }
     if (kind === 'deployment' || kind === 'deploy') {
       const l = inNs(st.deploys); if (!l.length) return { out: `No resources found in ${ns} namespace.` }
@@ -254,19 +273,43 @@ export function run(st: SimState, raw: string): Result {
     st.svcs.push({ name: sname, ns, type: typ, port, targetPort, nodePort: typ === 'ClusterIP' ? undefined : 30000 + (st.svcs.length * 7 + 8) % 2000, selector: sel, clusterIP: clusterIp(st), created: st.t })
     return { out: `service/${sname} exposed` }
   }
-  if ((cmd === 'apply' || cmd === 'create') && (rest[0] === '-f' || rest[0] === '--filename')) {
-    const f = st.files[rest[1]]
-    if (!f) return { out: `error: the path "${rest[1]}" does not exist`, err: true }
-    const ex = st.deploys.find(d => d.name === f.name && d.ns === ns)
-    if (ex) {
-      if (cmd === 'create') return { out: `Error from server (AlreadyExists): error when creating "${rest[1]}": deployments.apps "${f.name}" already exists`, err: true }
-      const same = ex.image === f.image && ex.replicas === f.replicas
-      ex.image = f.image; ex.container = baseName(f.image); ex.replicas = f.replicas; reconcile(st)
-      return { out: `deployment.apps/${f.name} ${same ? 'unchanged' : 'configured'}` }
+  if ((cmd === 'apply' || cmd === 'create' || cmd === 'replace' || cmd === 'diff') && (rest.includes('-f') || rest.includes('--filename'))) {
+    const fname = rest[(rest.includes('-f') ? rest.indexOf('-f') : rest.indexOf('--filename')) + 1]
+    const f = st.files[fname]
+    if (!f) return { out: `error: the path "${fname}" does not exist`, err: true }
+    const pf = parseFile(f)
+    const ex = st.deploys.find(d => d.name === pf.name && d.ns === ns)
+    const saveCfg = rest.includes('--save-config')
+    if (cmd === 'diff') {
+      if (!ex) return { out: `-  (Objekt existiert noch nicht)\n+  deployment ${pf.name}: image ${pf.image}, replicas ${pf.replicas ?? '(nicht gesetzt)'}`, err: false }
+      const lines: string[] = []
+      if (ex.image !== pf.image) lines.push(`-        image: ${ex.image}`, `+        image: ${pf.image}`)
+      if (pf.replicas !== undefined && ex.replicas !== pf.replicas) lines.push(`-  replicas: ${ex.replicas}`, `+  replicas: ${pf.replicas}`)
+      return { out: lines.length ? `diff -u -N live/apps.v1.Deployment.${ns}.${pf.name} merged/apps.v1.Deployment.${ns}.${pf.name}\n${lines.join('\n')}` : '' }
     }
-    st.deploys.push({ name: f.name, ns, image: f.image, container: baseName(f.image), replicas: f.replicas, labels: { app: f.name }, created: st.t }); reconcile(st)
-    return { out: `deployment.apps/${f.name} created` }
+    if (cmd === 'replace') {
+      if (!ex) return { out: `Error from server (NotFound): error when replacing "${fname}": deployments.apps "${pf.name}" not found`, err: true }
+      ex.image = pf.image; ex.container = baseName(pf.image); ex.replicas = pf.replicas ?? 1; reconcile(st)
+      return { out: `deployment.apps/${pf.name} replaced` }
+    }
+    if (ex) {
+      if (cmd === 'create') return { out: `Error from server (AlreadyExists): error when creating "${fname}": deployments.apps "${pf.name}" already exists`, err: true }
+      // --- kubectl apply: Drei-Wege-Vergleich (lokal / live / last-applied) ---
+      const warn = ex.applied ? '' : `Warning: resource deployments/${pf.name} is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.\n`
+      const before = { image: ex.image, replicas: ex.replicas }
+      ex.image = pf.image; ex.container = baseName(pf.image)
+      if (pf.replicas !== undefined) ex.replicas = pf.replicas
+      else if (ex.applied?.replicas !== undefined) ex.replicas = 1   // im Manifest entfernt, zuvor angewendet → aus Live gelöscht → Standardwert 1
+      // (nicht im Manifest, nie angewendet → Live-Wert bleibt)
+      ex.applied = { image: pf.image, replicas: pf.replicas }
+      reconcile(st)
+      const same = before.image === ex.image && before.replicas === ex.replicas
+      return { out: `${warn}deployment.apps/${pf.name} ${same ? 'unchanged' : 'configured'}` }
+    }
+    st.deploys.push({ name: pf.name, ns, image: pf.image, container: baseName(pf.image), replicas: pf.replicas ?? 1, labels: { app: pf.name }, created: st.t, applied: cmd === 'apply' || saveCfg ? { image: pf.image, replicas: pf.replicas } : undefined }); reconcile(st)
+    return { out: `deployment.apps/${pf.name} created` }
   }
+  if (cmd === 'edit') return { out: 'kubectl edit öffnet einen Editor (vi/nano) mit dem Live-Objekt – im Browser-Labor nicht verfügbar. Nutze stattdessen `kubectl scale`/`kubectl set image` (imperativ) oder ändere die lokale Datei (`sed -i`) und wende sie an.', err: true }
 
   // ---------- scale ----------
   if (cmd === 'scale') {
@@ -274,7 +317,7 @@ export function run(st: SimState, raw: string): Result {
     const target = rest.filter(a => !a.startsWith('-') && a !== n && a !== nsFlag)
     let [k, name] = target[0]?.includes('/') ? target[0].split('/') : [target[0], target[1]]
     k = (k ?? '').replace(/s$/, '')
-    if (rest.includes('-f')) { const f = st.files[rest[rest.indexOf('-f') + 1]]; if (!f) return { out: 'error: the path does not exist', err: true }; k = 'deployment'; name = f.name }
+    if (rest.includes('-f')) { const f = st.files[rest[rest.indexOf('-f') + 1]]; if (!f) return { out: 'error: the path does not exist', err: true }; k = 'deployment'; name = parseFile(f).name }
     if (k === 'deployment' || k === 'deploy') {
       const d = st.deploys.find(d => d.name === name && d.ns === ns); if (!d) return { out: `Error from server (NotFound): deployments.apps "${name}" not found`, err: true }
       d.replicas = Number(n); reconcile(st); return { out: `deployment.apps/${name} scaled` }
@@ -423,6 +466,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'ctx': return st.ctxNs === g.ns
     case 'podsIn': return st.pods.filter(p => p.ns === g.ns).length === g.n
     case 'quota': return st.quotas.some(q => q.ns === g.ns && q.pods === g.pods)
+    case 'annotated': { const d = st.deploys.find(d => d.name === g.name && d.ns === (g.ns ?? 'default')); return !!d && (!!d.applied) === g.has }
     case 'curlOk': return st.curlOk.some(h => h.includes(g.host))
   }
 }

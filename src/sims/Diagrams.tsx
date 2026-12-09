@@ -5,6 +5,7 @@ import ClusterDiagram from './ClusterDiagram'
 import type { CompId, DiagramId } from '../core/types'
 import { Md } from '../ui/common'
 import { SvcSim, NsDns } from './Network'
+import { ApplyMerge, KubeadmFlow } from './Declarative'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -184,6 +185,8 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'yaml-anatomy': return <YamlAnatomy variant={variant} />
     case 'svc-sim': return <SvcSim variant={variant} />
     case 'ns-dns': return <NsDns />
+    case 'apply-merge': return <ApplyMerge />
+    case 'kubeadm-flow': return <KubeadmFlow />
     case 'pod-anatomy': return <PodAnatomy />
     case 'kubectl-lab': return <KubectlLab variant={variant} />
   }
