@@ -10,6 +10,7 @@ npm run build
 node e2e/zone1.mjs # Playwright: Sektor 01 komplett durchspielen (Dev-Server muss laufen)
 node e2e/zone2.mjs # Playwright: Sektor 01 + 02 komplett durchspielen, Persistenz/Integration prüfen
 node e2e/review.mjs
+scripts/e2e-snap.sh e2e/zone.mjs N [--full]  # Sektor N gegen eingefrorenen Snapshot testen (startet eigenen Vite-Server)
 ```
 
-Stand: Sektor 01 „Control Plane“ (8 Missionen + Boss) und Sektor 02 „Workloads“ (5 Missionen + Boss) komplett spielbar. Die übrigen 16 Sektoren sind in der Weltkarte angelegt und im Codex › Quellenatlas dokumentiert; ihre Missionen sind noch nicht übertragen („versiegelt“). Details: `docs/CONTENT_MAP.md`, `docs/ARCHITECTURE.md`.
+Stand: Sektoren 01–06 komplett spielbar (je Missionen + Boss): Control Plane, Workloads, Services & Namespaces, Declarative Ops, Scheduling I, Scheduling II. Die Sektoren 07–18 sind in der Weltkarte angelegt und im Codex › Quellenatlas dokumentiert; ihre Missionen sind noch nicht übertragen („versiegelt“). Details: `docs/CONTENT_MAP.md`, `docs/ARCHITECTURE.md`, `docs/PROJECT_STATUS.md`.

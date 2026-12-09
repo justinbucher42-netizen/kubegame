@@ -18,8 +18,9 @@ src/
     sourceMap.ts   alle 90 Quellseiten + 18 Zonen (Lernziele, Stufe, Voraussetzungen)
     z01/           Sektor 01: m11…m18.ts + boss.ts
     z02/           Sektor 02: m21…m25.ts + boss.ts
+    z03…z06/       Sektoren 03–06 (je mNx.ts + boss.ts + index.ts)
     index.ts       Registry – hier neue Zonen eintragen
-  sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI)
+  sims/        Interaktive Diagramme/Simulationen (Cluster, Pod-Erstellung, Service/DNAT, Scheduler, Controller-Zeitleiste, etcd-Baum, CRI; Workloads.tsx, Network.tsx, Declarative.tsx, Scheduling.tsx, Resources.tsx)
   ui/          Seiten und Aufgaben-Engine (tasks.tsx: 10 Aufgabentypen)
 e2e/           Playwright-Durchläufe (Zone 1 komplett, SRS/Import/Export/Mobil)
 docs/          CONTENT_MAP.md (Inhaltsübersicht), dieses Dokument
@@ -51,10 +52,19 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 `StorageAdapter { load, save, clear }` kapselt den Speicher (aktuell localStorage mit rotierendem Backup-Slot, Flush bei `visibilitychange`/`beforeunload`). Eine DB-Variante implementiert nur dieses Interface; `GameState` ist ein einziges serialisierbares Objekt mit `schema`-Version und `migrate()`. Export/Import als JSON mit Validierung.
 
 ## Entwicklungsphasen
-1. ✅ Analyse (Quelle gelesen, 90 Seiten erfasst) 2. ✅ Fundament (Design, Navigation, Dashboard, Karte, Profil, XP, Persistenz, Missionssystem) 3. ✅ Lernsystem (Aufgaben, Tests, SRS, Fehleranalyse, Wissensstatus) 4. ✅ Gameplay (Bosskampf, Skill Tree, Belohnungen, Simulationen für Sektor 01) 5. 🔶 Inhalte: **Sektor 01 (8 Missionen + Boss) und Sektor 02 (5 Missionen + Boss) vollständig**, Sektoren 03–18 erfasst, aber noch nicht übertragen 6. ✅ QA für Umgesetztes (Vitest + Playwright).
+1. ✅ Analyse (Quelle gelesen, 90 Seiten erfasst) 2. ✅ Fundament (Design, Navigation, Dashboard, Karte, Profil, XP, Persistenz, Missionssystem) 3. ✅ Lernsystem (Aufgaben, Tests, SRS, Fehleranalyse, Wissensstatus) 4. ✅ Gameplay (Bosskampf, Skill Tree, Belohnungen, Simulationen für Sektor 01) 5. 🔶 Inhalte: **Sektoren 01–06 vollständig**, Sektoren 07–18 erfasst, aber noch nicht übertragen 6. ✅ QA für Umgesetztes (Vitest + Playwright).
 
 ## Sektor 02: Erweiterungen der Engine
 
 - `core/kubesim.ts` – deterministischer **kubectl-Simulator** (Deployment → ReplicaSet → Pods, Selbstheilung, Label-Selektion/Adoption, Rolling Update, `scale`, `set image`, `label`, `delete`, `--dry-run=client`, `apply/create -f` aus virtuellen Dateien). Er bildet *Verhalten* nach, keinen echten Cluster.
 - Neuer Aufgabentyp **`lab`** (`LabTask`): Ziele (`LabGoal`) werden gegen den Simulator geprüft; Musterlösung als Befehlsliste (`<pod:NAME>` wird zur Laufzeit aufgelöst, `expandSolution`). Die Vitest-Suite führt jede Musterlösung aus und prüft, dass die Aufgabe nicht schon zu Beginn gelöst ist.
 - Neue Diagramme (`sims/Workloads.tsx`): `rs-sim` (Selbstheilung/Selektor), `rollout-sim`, `yaml-anatomy` (Pod/ReplicaSet/Deployment, klickbar), `pod-anatomy`, `kubectl-lab` (freies Labor).
+
+## Sektoren 03–06: Erweiterungen der Engine
+
+- **`core/sched.ts`** – Mini-YAML-Parser (`parseYaml`, `specFromYaml`), Scheduling-Pipeline (`evaluate`: Filter nodeName/unschedulable/Taints/Affinity/Ressourcen, Score), Taint-/Toleration-Logik (`tolerates`) und Mengenparser (`parseCpu`, `parseMem`, `fmtCpu`, `fmtMem`).
+- **`core/kubesim.ts`** (Sektor 05/06) – zusätzlich: Nodes mit Kapazität (`cpu`/`memory`), `staticPodPath` und `manifests`; Requests/Limits samt QoS und `OOMKilled`; Objekte per YAML-`kind` (`objectOp`): DaemonSet, PriorityClass, LimitRange, ResourceQuota; `admit` (Quota/LimitRange beim Anlegen), Prioritäts-Queue und Preemption; DaemonSet-Controller (`reconcileDs`); kubelet für Static Pods inkl. Mirror-Pods (`reconcileStatic`); mehrere Scheduler (`activeSchedulers`, `schedulerName`, Scheduler-Pods in `kube-system` mit Flag-/Konfigurationsprüfung); `ssh`, `crictl ps`. `newSim` klont `seed.files`, damit `sed -i` in Lösungen den Seed nicht verändert.
+- **LabGoal-Arten** (types.ts): u. a. `ran`, `pods`, `podOn`, `dsOn`, `schedBy`, `manifest`, `podStatus`, `podRes`, `exists`.
+- Diagramme Sektor 06 (`sims/Resources.tsx`): `res-sim`, `static-pods` (Variante `ds`/`static`), `sched-pipeline`.
+- Tests: `simres.test.ts`, `simsched.test.ts`, `simdecl.test.ts`, `sched.test.ts` (Simulator), `content.test.ts`/`zones.test.ts` (Inhalte, Lab-Lösungen, Bosse).
+- E2E: `scripts/e2e-snap.sh e2e/zone.mjs N [--full]` (Seed-Snapshot bzw. kompletter UI-Weg), `e2e/visual6.mjs` (Sichtprüfung der Sektor-6-Diagramme, Desktop + Mobil).

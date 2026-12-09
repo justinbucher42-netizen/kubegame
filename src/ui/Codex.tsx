@@ -50,7 +50,7 @@ export function CodexLesson() {
   return (
     <div className="max-w-4xl">
       <Link to="/codex" className="text-xs text-faint hover:text-ink">← Codex</Link>
-      <div className="flex items-start gap-3 mt-2 mb-4"><div className="flex-1"><div className="label">Quelle {m.sourceId} · Lesemodus</div><h1 className="text-2xl font-bold">{m.title}</h1></div>
+      <div className="flex flex-wrap items-start gap-3 mt-2 mb-4"><div className="flex-1 min-w-[12rem]"><div className="label">Quelle {m.sourceId} · Lesemodus</div><h1 className="text-2xl font-bold">{m.title}</h1></div>
         <a className="btn btn-ghost" href={sourceUrl(m.sourceId)} target="_blank" rel="noreferrer"><ExternalLink size={14} />Original</a><Link className="btn btn-primary" to={`/mission/${m.id}`}><Play size={14} />Mission spielen</Link></div>
       {m.theory.map((p, i) => <Panel key={i} className="p-6 mb-4"><div className="flex justify-between items-center"><h2 className="text-xl font-bold">{p.title}</h2><LevelBadge level={p.level} /></div>{p.blocks.map((b, k) => <Block key={k} b={b} />)}</Panel>)}
       <Panel className="p-5"><div className="label mb-2">Zusammenfassung</div><ul className="space-y-1.5 text-sm">{m.summary.map((x, i) => <li key={i} className="flex gap-2"><span className="text-accent">▸</span><Md text={x} /></li>)}</ul></Panel>
