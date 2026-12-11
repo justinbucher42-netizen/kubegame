@@ -9,6 +9,9 @@ import { applyPods, promote, ensureRt, richLogs, richExec, richFile, richOut, de
 import { secCmd, secWatch, apiGate, apiRunning, kubectlRbac, rbacApply, authGoal } from './auth'
 import { initOps, lifecycle, etcdWatch, kubectlOps, hostOps, needsNode, opsGoal, pdbApply, nodeStatus, nodeVersion, shownTaints, nodeOps, ETCD_MANIFEST, type OpsState, type SPdb, type Hooks } from './ops'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
+import { ensureSec } from './pki'
+import { kubeconfigCmd, kcGoal } from './kcfg'
+import { certsCmd, kubectlCsr, csrApply } from './certs'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
 export interface SPod { name: string; ns: string; owner: string | null; node: string; image: string; labels: Record<string, string>; ip: string; created: number; restarts: number; /** noch keinem Node zugewiesen */ pending?: boolean; reason?: string; spec?: PodSpec , prio?: number; status?: string; logs?: string; static?: boolean; src?: string; srcText?: string; ds?: string; by?: string; schedNames?: string[]; /** läuft, ist aber nicht bereit (0/1) */ unready?: boolean
@@ -77,6 +80,7 @@ export function newSim(seed: LabSeed = {}): SimState {
     pdbs: [], ops: undefined as unknown as OpsState, deploys: [], rs: [], pods: [], svcs: [], quotas: [], daemonsets: [], limitRanges: [], priorityClasses: [], events: [], deletedPods: 0, peak: {}, history: [], curlOk: [], files: structuredClone(seed.files ?? {}), usage: seed.usage ?? {}, badImages: seed.badImages ?? [], strictTls: !!seed.strictKubeletTls, logSeed: seed.logs ?? {},
   }
   st.ops = initOps(seed, st.nodes)
+  if (seed.pki) ensureSec(st).ovr = seed.pki
   if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
   for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -523,6 +527,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   const bad = (field: string) => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
   if (!name) return { out: `error: error validating "${fname}": metadata.name fehlt`, err: true }
   if (['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(kind)) { if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }; return rbacApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '') }
+  if (kind === 'CertificateSigningRequest') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für CertificateSigningRequest werden im Labor nur apply/create unterstützt.', err: true }; return csrApply(st, cmd, doc, fname, { user: 'kubernetes-admin', groups: ['kubeadm:cluster-admins', 'system:authenticated'], kind: 'cert' }) }
   if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
   if (kind === 'ConfigMap' || kind === 'Secret') return cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb)
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
@@ -817,6 +822,13 @@ const splitPipe = (line: string): string[] => {
   out.push(cur.trim()); return out
 }
 function runPipe(st: SimState, segs: string[]): Result {
+  const rd = /^(.*?)\s*>\s*(\S+)$/.exec(segs[segs.length - 1]); let redirect: string | undefined
+  if (segs.length > 1 && rd) { redirect = rd[2]; segs = [...segs.slice(0, -1), rd[1]] }
+  const r = runPipeInner(st, segs)
+  if (redirect && !r.err) { st.files[redirect] = { text: r.out + (r.out.endsWith('\n') ? '' : '\n'), kind: 'Object' }; return { out: '' } }
+  return r
+}
+function runPipeInner(st: SimState, segs: string[]): Result {
   const w0: string[] = segs[0].match(/\S+/g) ?? []
   // `kubectl get secrets … -o json | kubectl replace -f -` (alle Secrets neu schreiben → werden mit aktueller Verschlüsselung gespeichert)
   if (segs.length === 2 && /^kubectl\s+get\s+secrets?\b/.test(segs[0]) && /^kubectl\s+replace\s+-f\s+-$/.test(segs[1])) {
@@ -836,7 +848,9 @@ function runPipe(st: SimState, segs: string[]): Result {
       const dec = w.some(a => a === '-d' || a === '--decode' || a === '-D')
       const input = cur.out + (cur.trail ? '\n' : '')
       if (dec) { const clean = input.replace(/\s+/g, ''); const e = b64err(clean); if (e !== null) return { out: `base64: invalid input`, err: true }; cur = { out: b64dec(clean) } }
-      else cur = { out: b64enc(input) }
+      else cur = { out: w.includes('-w0') || w.includes('-w') ? b64enc(input) : b64enc(input).replace(/(.{76})/g, '$1\n') }
+    } else if (w[0] === 'tr' && w[1] === '-d') {
+      const set = (w[2] ?? '').replace(/\\n/g, '\n'); cur = { out: cur.out.split('').filter(ch => !set.includes(ch)).join('') }
     } else if (w[0] === 'grep') {
       const ic = w.includes('-i'); const pat = w.slice(1).filter(a => !a.startsWith('-'))[0] ?? ''; let re: RegExp
       try { re = new RegExp(pat, ic ? 'i' : '') } catch { return { out: `grep: Invalid regular expression`, err: true } }
@@ -876,7 +890,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -913,6 +927,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
 
   { const ro = kubectlOps(st, cmd, rest, ns, all, H); if (ro) return ro }
   { const ro = kubectlRbac(st, cmd, rest, ns, all, H); if (ro) return ro }
+  { const ro = kubectlCsr(st, cmd, rest, H); if (ro) return ro }
   // ---------- config ----------
   if (cmd === 'config') {
     if (rest[0] === 'set-context') {
@@ -1521,6 +1536,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
       const running = podsOfDeploy(st, d).length
       return (g.image === undefined || d.image === g.image) && (g.replicas === undefined || (d.replicas === g.replicas && running === g.replicas)) }
     case 'tok': case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
+    case 'kc': case 'whoami': case 'tls': case 'csr': return kcGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n

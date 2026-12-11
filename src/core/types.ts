@@ -91,7 +91,11 @@ export type LabGoal =
   | { t: 'apiup'; up: boolean }                                  // Sektor 11: kube-apiserver läuft (nicht abgestürzt/startend)
   | { t: 'flag'; name: string; re?: string; absent?: boolean }   // Flag im kube-apiserver-Manifest
   | { t: 'can'; user: string; groups?: string[]; verb: string; resource: string; group?: string; ns?: string; name?: string; yes?: boolean }
-  | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
+  | { t: 'kc'; path?: string; current?: string; context?: { name: string; cluster?: string; user?: string; namespace?: string }; cluster?: { name: string; server?: string; ca?: boolean }; user?: { name: string; cert?: boolean; token?: string; embedded?: boolean } }
+  | { t: 'whoami'; user: string; path?: string; context?: string }
+  | { t: 'tls'; ok?: boolean; host?: string }
+  | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
+  | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; valid?: boolean; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
   | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
   | { t: 'noDeploy'; name: string; ns?: string }
   | { t: 'pods'; label: [string, string]; n: number; ns?: string }   // laufende Pods mit Label
@@ -173,6 +177,8 @@ export interface LabSeed {
     staticPodPath?: string; manifests?: Record<string, string> }[]
   /** Sektor 10: Versionen/Pakete, etcd-Static-Pod und PodDisruptionBudgets */
   ops?: { version?: string; avail?: string[]; held?: boolean; etcd?: boolean; nodes?: Record<string, { kubelet?: string; kubeadm?: string }> }
+  /** Sektor 12: Zertifikats-Szenarien (Gültigkeit in Tagen je Zertifikat, falsche CA, fehlendes SAN, defekter Signer) */
+  pki?: { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
   pdbs?: { name: string; ns?: string; selector: Record<string, string>; minAvailable?: string | number; maxUnavailable?: string | number }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
   noScheduler?: boolean

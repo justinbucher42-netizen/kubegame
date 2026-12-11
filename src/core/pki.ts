@@ -11,7 +11,8 @@ export interface CertObj {
   nb: number; na: number; san: string[]; ca: boolean; usage: string[]; bits: number; v3: boolean
 }
 export type PemObj = KeyObj | PubObj | CsrObj | CertObj
-export interface SecState { fs: Record<string, Record<string, string>>; seq: number }
+export interface PkiSeed { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
+export interface SecState { fs: Record<string, Record<string, string>>; seq: number; ovr?: PkiSeed }
 
 /** Simulierte Uhr: Tag 0 = 1. Juni 2026 09:00 UTC; `st.t` zählt Sekunden. */
 export const BASE_MS = Date.UTC(2026, 5, 1, 9, 0, 0)
@@ -70,7 +71,7 @@ export const writeFile = (st: SimState, path: string, text: string) => { st.file
 export const readPem = (st: SimState, path: string, node?: string) => { const t = readFile(st, path, node); return t === undefined ? undefined : fromPem(t) }
 
 let seqId = 0
-const newKey = (st: SimState, bits: number): KeyObj => { const s = ensureSec(st); s.seq++; return { t: 'key', id: hash(`k${s.seq}-${seqId++}-${bits}`, 12), bits } }
+export const newKey = (st: SimState, bits: number): KeyObj => { const s = ensureSec(st); s.seq++; return { t: 'key', id: hash(`k${s.seq}-${seqId++}-${bits}`, 12), bits } }
 const serial = (st: SimState) => { const s = ensureSec(st); s.seq++; return hash(`s${s.seq}-${seqId++}`, 20) }
 
 // ---------- Cluster-PKI (kubeadm-Layout) ----------
@@ -103,13 +104,18 @@ function buildPki(st: SimState, n: { name: string; role: string }, fs: Record<st
   const certs: Record<string, CertObj> = {}; const keys: Record<string, KeyObj> = {}
   const mk = (path: string, spec: CertSpec) => {
     const key = newKey(st, 2048); keys[path] = key
-    const issuer = spec.issuer === 'self' ? null : certs[spec.issuer]
+    const ov = ensureSec(st).ovr; const short = path.replace(`${PKI_DIR}/`, '')
+    if (ov?.days?.[short] !== undefined) spec = { ...spec, days: ov.days[short] }
+    if (ov?.noSan?.includes(short)) spec = { ...spec, san: undefined }
+    let issuerPath = spec.issuer
+    if (ov?.wrongCa?.includes(short)) { const rk = newKey(st, 2048); certs['rogue-ca'] = makeCert(st, { subject: [['CN', 'kubernetes']], keyId: rk.id, nb, na: nb + 3650 * DAY, ca: true }); issuerPath = 'rogue-ca' }
+    const issuer = issuerPath === 'self' ? null : certs[issuerPath]
     const subject: DN = [...(spec.o ? [['O', spec.o] as [string, string]] : []), ['CN', spec.cn]]
     certs[path] = makeCert(st, { subject, issuer: issuer?.subject, keyId: key.id, issuerKeyId: issuer ? issuer.keyId : key.id, nb, na: nb + spec.days * DAY, san: spec.san, ca: spec.ca, usage: spec.usage.map(u => (u === 'server' ? 'TLS Web Server Authentication' : 'TLS Web Client Authentication')), v3: true })
   }
   if (n.role === 'control-plane') {
     for (const s of clusterSpecs(host)) mk(s.path, s)
-    for (const p of Object.keys(certs)) { fs[`${p}.crt`] = toPem(certs[p]); if (keys[p]) fs[`${p}.key`] = toPem(keys[p]) }
+    for (const p of Object.keys(certs)) { if (p === 'rogue-ca') continue; fs[`${p}.crt`] = toPem(certs[p]); if (keys[p]) fs[`${p}.key`] = toPem(keys[p]) }
     const sa = newKey(st, 2048); fs[`${PKI_DIR}/sa.key`] = toPem(sa); fs[`${PKI_DIR}/sa.pub`] = toPem({ t: 'pub', id: sa.id, bits: 2048 })
   } else {
     // Worker: nur ca.crt (aus dem Join) – der Schlüssel der CA bleibt auf der Control Plane
@@ -176,13 +182,20 @@ const shq = (s: string) => s
 function opt(a: string[], name: string): string | undefined { const i = a.indexOf(name); return i >= 0 ? a[i + 1] : undefined }
 function parseSanExt(text: string): string[] {
   const m = /subjectAltName\s*=\s*([^\n]+)/i.exec(text); if (!m) return []
-  return m[1].split(',').map(x => x.trim()).filter(Boolean).map(x => (/^IP:/i.test(x) ? 'IP Address:' + x.slice(3) : /^DNS:/i.test(x) ? 'DNS:' + x.slice(4) : x))
+  const v = m[1].trim()
+  if (v.startsWith('@')) { // Abschnitt [alt_names] mit DNS.1 = … / IP.1 = …
+    const sec = new RegExp(`\\[\\s*${v.slice(1).trim()}\\s*\\]([\\s\\S]*?)(?=\\n\\[|$)`).exec(text); const out: string[] = []
+    for (const l of (sec?.[1] ?? '').split('\n')) { const q = /^\s*(DNS|IP)(?:\.\d+)?\s*=\s*(\S+)/i.exec(l); if (q) out.push(q[1].toUpperCase() === 'IP' ? 'IP Address:' + q[2] : 'DNS:' + q[2]) }
+    return out
+  }
+  return v.split(',').map(x => x.trim()).filter(Boolean).map(x => (/^IP:/i.test(x) ? 'IP Address:' + x.slice(3) : /^DNS:/i.test(x) ? 'DNS:' + x.slice(4) : x))
 }
 /** `openssl …` – gibt null zurück, wenn die Zeile kein openssl-Aufruf ist. `line` enthält die Rohzeile (für Umleitungen). */
 export function openssl(st: SimState, line: string, node?: string): Result | null {
   const redir = /\s>\s*(\S+)\s*$/.exec(line); const body = redir ? line.slice(0, redir.index) : line
   const a = (body.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(t => t.replace(/^(["'])(.*)\1$/, '$2'))
   if (a[0] !== 'openssl') return null
+  for (let i = 1; i < a.length; i++) if (/^--[a-zA-Z]/.test(a[i])) a[i] = a[i].slice(1)
   const sub = a[1]; const args = a.slice(2)
   const put = (path: string, text: string) => writeFile(st, path, text)
   const out = opt(args, '-out') ?? redir?.[1]
@@ -218,18 +231,29 @@ export function openssl(st: SimState, line: string, node?: string): Result | nul
     const subjS = opt(args, '-subj'); if (!subjS) return err('Ohne `-subj` fragt openssl interaktiv nach Land, Organisation usw. – im Labor gibst du es direkt an: -subj "/C=US/ST=CA/O=MyOrg, Inc./CN=mydomain.com"')
     const subject = parseSubj(subjS); if (!subject) return err(`subject name is expected to be in the format /type0=value0/type1=value1/type2=... where characters may be escaped by \\. This name is not in that format: '${subjS}'`)
     const addext = args.map((x, i) => (args[i - 1] === '-addext' ? x : '')).filter(Boolean).join(',')
+    const cfgP = opt(args, '-config'); let cfgSan = ''
+    if (cfgP) { const t = readFile(st, cfgP, node); if (t === undefined) return err(`Can't open ${cfgP} for reading, No such file or directory`); cfgSan = t }
     if (!out) return err('openssl req: -out fehlt (im Labor wird die Datei immer geschrieben).')
     if (args.includes('-x509')) {
       const days = Number(opt(args, '-days') ?? 30)
-      const c = makeCert(st, { subject, keyId: k.id, nb: nowMs(st), na: nowMs(st) + days * DAY, ca: true, bits: k.bits, san: parseSanExt(addext) })
+      const c = makeCert(st, { subject, keyId: k.id, nb: nowMs(st), na: nowMs(st) + days * DAY, ca: true, bits: k.bits, san: parseSanExt(addext + '\n' + cfgSan) })
       put(out, toPem(c)); return { out: '' }
     }
-    put(out, toPem({ t: 'csr', subject, keyId: k.id, bits: k.bits, san: parseSanExt(addext) })); return { out: '' }
+    put(out, toPem({ t: 'csr', subject, keyId: k.id, bits: k.bits, san: parseSanExt(addext + '\n' + cfgSan) })); return { out: '' }
   }
   if (sub === 'x509') {
     if (args.includes('-req')) {
       const csrP = opt(args, '-in'); let e = need(csrP, 'CSR'); if (e) return e
       const csr = readPem(st, csrP!, node); if (!csr || csr.t !== 'csr') return err(`Could not read certificate request from ${csrP}`)
+      const skP = opt(args, '-signkey')
+      if (skP) { // selbstsigniert aus der CSR (so baut die Quelle die CA): v1-Zertifikat ohne basicConstraints
+        const sk = readPem(st, skP, node); if (!sk || sk.t !== 'key') return err(`Could not read private key from ${skP}`)
+        if (sk.id !== csr.keyId) return err('Error: private key does not match the public key of the request')
+        const o1 = opt(args, '-out'); if (!o1) return err('openssl x509: -out fehlt (im Labor wird die Datei immer geschrieben).')
+        const d1 = Number(opt(args, '-days') ?? 30)
+        put(o1, toPem(makeCert(st, { subject: csr.subject, keyId: csr.keyId, nb: nowMs(st), na: nowMs(st) + d1 * DAY, ca: true, bits: csr.bits, v3: false })))
+        return { out: `Certificate request self-signature ok\nsubject=${dnStr(csr.subject)}` }
+      }
       const caP = opt(args, '-CA'); const ckP = opt(args, '-CAkey'); e = need(caP, 'CA certificate') ?? need(ckP, 'CA key'); if (e) return e
       const ca = readPem(st, caP!, node); const ck = readPem(st, ckP!, node)
       if (!ca || ca.t !== 'cert') return err(`Could not read certificate from ${caP}`)

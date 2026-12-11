@@ -4,7 +4,7 @@ import type { SimState, Result } from './kubesim'
 import type { LabGoal } from './types'
 import type { Hooks } from './ops'
 import { parseYaml, asMap, asList, str } from './sched'
-import { ensureSec, nodeFs, readFile, readPem, writeFile, openssl, verifyCert, hostMatches, dnOf, cnOf, dnStr, fromPem, nowMs, CLUSTER_IP, listDir, type CertObj, type SecState } from './pki'
+import { PKI_DIR, ensureSec, nodeFs, readFile, readPem, writeFile, openssl, verifyCert, hostMatches, dnOf, cnOf, dnStr, fromPem, nowMs, CLUSTER_IP, listDir, type CertObj, type SecState } from './pki'
 
 // ---------- Standard-Manifest (kubeadm, v1.30) ----------
 export interface ApiOpts { flags?: string[]; remove?: string[]; mounts?: { name: string; mountPath: string; hostPath: string }[] }
@@ -30,13 +30,13 @@ export interface Rule { apiGroups: string[]; resources: string[]; verbs: string[
 export interface RRole { name: string; ns?: string; rules: Rule[]; created: number }
 export interface Subject { kind: string; name: string; ns?: string }
 export interface RBinding { name: string; ns?: string; subjects: Subject[]; roleRef: { kind: string; name: string }; created: number }
-export interface ApiCfg { tokenFile?: string; anonymous: boolean; authz: string[]; clientCa: string; tlsCert: string; tlsKey: string; port: number }
+export interface ApiCfg { servedPem?: string; tokenFile?: string; anonymous: boolean; authz: string[]; clientCa: string; tlsCert: string; tlsKey: string; port: number }
 export interface ApiRt { tokens?: string; man: string; cfg: ApiCfg; state: 'running' | 'starting' | 'crash'; upAt: number; err?: string; since: number; attempts: number }
 export interface AuthExt { mat?: boolean; api?: ApiRt; roles: RRole[]; bindings: RBinding[] }
 type Sec = SecState & Partial<AuthExt>
 export const sec = (st: SimState): SecState & AuthExt => {
   const s = ensureSec(st) as Sec
-  if (!s.roles) { s.roles = builtinRoles(); s.bindings = [] }
+  if (!s.roles) { s.roles = builtinRoles(); s.bindings = [{ name: 'kubeadm:cluster-admins', subjects: [{ kind: 'Group', name: 'kubeadm:cluster-admins' }], roleRef: { kind: 'ClusterRole', name: 'cluster-admin' }, created: 0 }] }
   return s as SecState & AuthExt
 }
 const READ = ['get', 'list', 'watch']
@@ -47,7 +47,7 @@ const builtinRoles = (): RRole[] => [
   { name: 'view', rules: [{ apiGroups: ['', 'apps', 'batch'], resources: ['pods', 'pods/log', 'services', 'configmaps', 'deployments', 'replicasets', 'jobs', 'persistentvolumeclaims', 'namespaces', 'endpoints'], verbs: READ }], created: 0 },
 ]
 
-const cpNode = (st: SimState) => st.nodes.find(n => n.role === 'control-plane') ?? st.nodes[0]
+export const cpNode = (st: SimState) => st.nodes.find(n => n.role === 'control-plane') ?? st.nodes[0]
 
 // ---------- Manifest lesen und prüfen ----------
 const KNOWN = new Set([...API_FLAGS.map(f => f.replace(/^--/, '').split('=')[0]),
@@ -68,7 +68,7 @@ export function flagsOf(text: string): { flags: [string, string][]; mounts: { mo
 }
 export const flagVal = (text: string, name: string) => flagsOf(text).flags.find(f => f[0] === name)?.[1]
 /** Sieht der Container die Datei? Nur gemountete Pfade (hostPath-Volumes) existieren im Container. */
-function containerFile(st: SimState, f: ReturnType<typeof flagsOf>, path: string): string | undefined {
+export function containerFile(st: SimState, f: ReturnType<typeof flagsOf>, path: string): string | undefined {
   const m = f.mounts.filter(x => path === x.mountPath || path.startsWith(x.mountPath.replace(/\/$/, '') + '/')).sort((a, b) => b.mountPath.length - a.mountPath.length)[0]
   if (!m) return undefined
   const host = f.vols[m.name]; if (host === undefined) return undefined
@@ -94,7 +94,15 @@ export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: stri
   if (tc && tk && tc.t === 'cert' && tk.t === 'key' && tc.keyId !== tk.id) return { err: 'E0611 09:14:07.5 1 run.go:74] "command failed" err="tls: private key does not match public key"' }
   const ca = fromPem(containerFile(st, f, get('client-ca-file') ?? '') ?? '')
   if (get('client-ca-file') && (!ca || ca.t !== 'cert')) return { err: 'E0611 09:14:07.6 1 run.go:74] "command failed" err="--client-ca-file: kein gültiges CA-Zertifikat (PEM)"' }
-  return { tokens: tf ? containerFile(st, f, tf) : undefined, cfg: { tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
+  { // etcd-Verbindung: Server-Zertifikat gegen --etcd-cafile, Client-Zertifikat gültig
+    const ecaP = get('etcd-cafile'); const ecertP = get('etcd-certfile'); const cpn = cpNode(st).name
+    const eca = ecaP ? fromPem(containerFile(st, f, ecaP) ?? '') as CertObj | undefined : undefined
+    const esrv = fromPem(nodeFs(st, cpn)[`${PKI_DIR}/etcd/server.crt`] ?? '') as CertObj | undefined
+    if (eca?.t === 'cert' && esrv?.t === 'cert') { const ev = verifyCert(esrv, eca, nowMs(st)); if (ev) return { err: `W0611 09:14:08.1 1 logging.go:59] [core] [Channel #1 SubChannel #2] grpc: addrConn.createTransport failed to connect to {Addr: "127.0.0.1:2379"}. Err: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: ${ev.code === 10 ? 'certificate has expired or is not yet valid' : 'certificate signed by unknown authority'}"\nF0611 09:14:18.2 1 instance.go:291] Error creating leases: error creating storage factory: context deadline exceeded` } }
+    const ecc = ecertP ? fromPem(containerFile(st, f, ecertP) ?? '') as CertObj | undefined : undefined
+    if (ecc?.t === 'cert' && nowMs(st) > ecc.na) return { err: `W0611 09:14:08.1 1 logging.go:59] [core] grpc: addrConn.createTransport failed to connect to {Addr: "127.0.0.1:2379"}. Err: connection error: desc = "transport: authentication handshake failed: remote error: tls: expired certificate"\nF0611 09:14:18.2 1 instance.go:291] Error creating leases: error creating storage factory: context deadline exceeded` }
+  }
+  return { tokens: tf ? containerFile(st, f, tf) : undefined, cfg: { servedPem: containerFile(st, f, get('tls-cert-file') ?? ''), tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
 }
 const defaultCfg: ApiCfg = { anonymous: true, authz: ['Node', 'RBAC'], clientCa: '/etc/kubernetes/pki/ca.crt', tlsCert: '/etc/kubernetes/pki/apiserver.crt', tlsKey: '/etc/kubernetes/pki/apiserver.key', port: 6443 }
 const RESTART_S = 30
@@ -105,8 +113,8 @@ export function secWatch(st: SimState) {
   if (present) s.mat = true
   const text = present ? cp.manifests['kube-apiserver.yaml'] : s.mat ? '' : DEFAULT_API
   if (!s.api) {
-    const r = text === DEFAULT_API ? { cfg: defaultCfg, tokens: undefined } : evaluate(st, text)
-    s.api = { man: text, cfg: r.cfg ?? defaultCfg, state: r.err ? 'crash' : 'running', upAt: 0, err: r.err, since: st.t, attempts: 0, tokens: r.tokens }; return
+    const r = text === DEFAULT_API ? { cfg: { ...defaultCfg }, tokens: undefined } : evaluate(st, text)
+    s.api = { man: text, cfg: r.cfg ?? { ...defaultCfg }, state: r.err ? 'crash' : 'running', upAt: 0, err: r.err, since: st.t, attempts: 0, tokens: r.tokens }; return
   }
   const a = s.api
   if (!present && s.mat) { if (a.man !== '') { a.man = ''; a.since = st.t; a.attempts++ } a.state = 'crash'; a.err = '(Der Container wurde gestoppt: Das Static-Pod-Manifest wurde aus /etc/kubernetes/manifests entfernt.)'; return }
@@ -119,14 +127,20 @@ export function secWatch(st: SimState) {
     const r = evaluate(st, text); if (!r.err) { a.state = 'starting'; a.err = undefined; a.cfg = r.cfg!; a.tokens = r.tokens; a.upAt = st.t + RESTART_S / 2 }
   }
 }
+/** Das Serverzertifikat, das der laufende API-Server tatsächlich präsentiert (beim Start eingelesen – eine erneuerte Datei wirkt erst nach Neustart). */
+export function servedCert(st: SimState): CertObj | undefined {
+  const rt = apiRt(st); const cp = cpNode(st).name
+  if (rt.cfg.servedPem === undefined) rt.cfg.servedPem = nodeFs(st, cp)[rt.cfg.tlsCert] ?? readFile(st, rt.cfg.tlsCert, cp) ?? ''
+  const c = fromPem(rt.cfg.servedPem); return c?.t === 'cert' ? c : undefined
+}
 export const apiRunning = (st: SimState) => apiRt(st).state === 'running'
 export const apiGate = (st: SimState): Result | null => (apiRunning(st) ? null : { out: `The connection to the server ${CLUSTER_IP}:6443 was refused - did you specify the right host or port?`, err: true })
 /** Materialisiert das Standard-Manifest, damit es per cat/sed bearbeitet werden kann. */
-export function ensureApiManifest(st: SimState) { const cp = cpNode(st); if (cp && !cp.manifests['kube-apiserver.yaml']) cp.manifests['kube-apiserver.yaml'] = DEFAULT_API }
+export function ensureApiManifest(st: SimState) { const cp = cpNode(st); if (cp && !cp.manifests['kube-apiserver.yaml']) { cp.manifests['kube-apiserver.yaml'] = DEFAULT_API; sec(st).mat = true } }
 
 // ---------- Identität ----------
 export interface Ident { user: string; groups: string[]; kind: 'cert' | 'token' | 'anonymous' }
-function tokenUser(st: SimState, token: string): Ident | null {
+export function tokenUser(st: SimState, token: string): Ident | null {
   const rt = apiRt(st); if (!rt.cfg.tokenFile) return null
   const text = rt.tokens; if (!text) return null   // die Token-Datei wird nur beim Start des API-Servers gelesen
   for (const l of text.split('\n')) {
@@ -212,7 +226,7 @@ export function kubectlRbac(st: SimState, cmd: string, rest: string[], ns: strin
 // ---------- curl gegen den API-Server ----------
 const tok = (line: string) => (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(t => t.replace(/^(["'])(.*)\1$/, '$2'))
 const STATUS = (code: number, reason: string, message: string, details?: Record<string, unknown>) => JSON.stringify({ kind: 'Status', apiVersion: 'v1', metadata: {}, status: 'Failure', message, reason, ...(details ? { details } : {}), code }, null, 2)
-const API_HOSTS = (st: SimState) => ['localhost', '127.0.0.1', CLUSTER_IP, cpNode(st).ip, 'kubernetes', 'kubernetes.default', 'kubernetes.default.svc', 'kubernetes.default.svc.cluster.local', '10.96.0.1', cpNode(st).name]
+export const API_HOSTS = (st: SimState) => ['localhost', '127.0.0.1', CLUSTER_IP, cpNode(st).ip, 'kubernetes', 'kubernetes.default', 'kubernetes.default.svc', 'kubernetes.default.svc.cluster.local', '10.96.0.1', cpNode(st).name]
 const NS_RES = /^\/api\/v1\/namespaces\/([^/]+)\/([^/]+)(?:\/([^/?]+))?(?:\/([^/?]+))?$/
 function mapPath(path: string, method: string, watch: boolean): Req {
   let m = NS_RES.exec(path); const verbOf = (name?: string) => (method === 'GET' ? (watch ? 'watch' : name ? 'get' : 'list') : method === 'POST' ? 'create' : method === 'DELETE' ? (name ? 'delete' : 'deletecollection') : method === 'PUT' ? 'update' : method === 'PATCH' ? 'patch' : 'get')
@@ -261,7 +275,7 @@ export function curlApi(st: SimState, line: string, node?: string): Result | nul
   if (scheme === 'http') return { out: 'Client sent an HTTP request to an HTTPS server.', err: false }
   const verbose = flags.has('-v') || flags.has('--verbose'); const silent = flags.has('-s') || flags.has('--silent') || flags.has('-sS') || flags.has('-sk') || flags.has('-ks')
   const cpFs = nodeFs(st, cpNode(st).name)
-  const served = fromPem(cpFs[rt.cfg.tlsCert] ?? readFile(st, rt.cfg.tlsCert, cpNode(st).name) ?? '') as CertObj | undefined
+  const served = servedCert(st)
   const insecure = flags.has('-k') || flags.has('--insecure') || [...flags].some(f => /^-[a-zA-Z]*k[a-zA-Z]*$/.test(f))
   const log: string[] = []
   const v = (l: string) => { if (verbose) log.push(l) }
@@ -325,6 +339,10 @@ export function kubectlToken(st: SimState, line: string, rerun: (l: string) => R
   const rt = apiRt(st); if (rt.state !== 'running') return apiGate(st)
   const id = token ? tokenUser(st, token) : null
   if (!id) return { out: 'error: You must be logged in to the server (Unauthorized)', err: true }
+  return kubectlAs(st, id, rest, rerun)
+}
+/** Führt einen kubectl-Befehl mit der Identität `id` aus (Autorisierung für get/describe/delete der Standard-Ressourcen). */
+export function kubectlAs(st: SimState, id: Ident, rest: string[], rerun: (l: string) => Result): Result {
   const cmd = rest[1]; const res = rest[2] ?? ''
   const nsI = rest.findIndex(x => x === '-n' || x === '--namespace'); const ns = nsI >= 0 ? rest[nsI + 1] : st.ctxNs; const all = rest.includes('-A') || rest.includes('--all-namespaces')
   if (!['get', 'describe', 'delete'].includes(cmd)) return { out: 'Im Labor unterstützt --token die Befehle get, describe und delete.', err: true }
@@ -417,6 +435,7 @@ export function authGoal(st: SimState, g: LabGoal): boolean | undefined {
         if (gg.verifies) { const ca = readPem(st, gg.verifies as string, cpn); if (ca?.t !== 'cert' || verifyCert(o, ca, nowMs(st))) return false }
       }
       if (o.t === 'csr') { if (gg.cn !== undefined && cnOf(o.subject) !== gg.cn) return false }
+      if (gg.valid !== undefined && o.t === 'cert' && ((nowMs(st) <= o.na && nowMs(st) >= o.nb) !== gg.valid)) return false
       if (gg.bitsMin !== undefined && ((o as { bits?: number }).bits ?? 0) < (gg.bitsMin as number)) return false
       return true
     }
