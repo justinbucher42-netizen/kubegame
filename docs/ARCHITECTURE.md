@@ -114,3 +114,13 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Diagramme** (`sims/Certs.tsx`, echter Simulator über `replay`): `cert-health`, `csr-flow`, `kubeconfig-map`.
 - **Vereinfachungen** (in den Missionen benannt): `$(cat … | base64 | tr -d '\n')` im CSR-Feld wird vom Simulator aufgelöst; Wortlaut der Meldung bei ungültiger Server-URL sinngemäß; kubelet-CA-Prüfung nicht simuliert; etcd-Zertifikatsfehler wirken beim (Neu-)Start des API-Servers.
 - Tests: `simcerts.test.ts` (15), `certdiagram.test.ts` (4).
+
+## Sektor 13: Autorisierung (`core/apigroups.ts`, `core/rbac.ts`, `core/auth.ts`)
+- **`apigroups.ts`**: Tabelle `API_RESOURCES` (Name, Kurzname, Gruppe, Version, namespaced, Kind, Verben) für `kubectl api-resources|api-versions` und die Discovery-Pfade `/api`, `/apis`, `/apis/G`, `/api/v1`, `/apis/G/V`, `/version`, `/healthz` (curl mit Zertifikaten und `kubectl proxy`).
+- **`auth.ts`**: `can()` ist eine geordnete Modulkette (AlwaysAllow, ABAC, Node, RBAC, `system:masters` umgeht; erste Zustimmung gewinnt). ABAC liest die Policy-Datei beim API-Server-Start (`cfg.abac`); fehlt `--authorization-policy-file`, stürzt der Server ab. Tokens von ServiceAccounts (`stoks`, Ablauf über die Simulatoruhr), Identität `system:serviceaccount:NS:NAME`, Gruppen `system:serviceaccounts[:NS]`. `kubectlAs` führt `--token`/`--as` für get/describe/delete aus.
+- **`rbac.ts`**: `kubectl auth can-i` (auch `--list`, `-A`), `create role|clusterrole|rolebinding|clusterrolebinding`, `create serviceaccount`, `create token` (min. 10 min, Standard 1 h), `describe/get` der RBAC-Objekte, Secrets vom Typ `kubernetes.io/service-account-token`, `kubectl proxy`. Reale Eigenheiten: RBAC validiert Ressourcennamen nicht (`"ConfigMap"` ist wirkungslos), `resourceNames` wirkt nicht bei list/create, ein RoleBinding auf eine ClusterRole gilt nur im Namespace.
+- **Neue Ziele** (`LabGoal`): `sa`, `rbacobj`, `satoken`; `can` mit `live: true` nutzt die echten Modi des API-Servers (ABAC-Labore).
+- **Diagramme** (`sims/Authz.tsx`, echter Simulator): `api-groups`, `rbac-scope`, `authz-modes`, `sa-tokens`.
+- **Vereinfachungen** (in den Missionen benannt): Webhook-Modus ohne Wirkung; Node-Autorisierer vereinfacht (nur `system:node:`-Identitäten); Pods mit ServiceAccount werden nicht ausgeführt (Zugriff aus dem Pod wird mit `kubectl --token` nachgestellt); `kubectl proxy` nähert nur GET an; ABAC-Policy wird erst beim Neustart gelesen.
+- Tests: `simrbac.test.ts` (17), `authzdiagram.test.ts` (4).
+

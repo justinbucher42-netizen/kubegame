@@ -126,11 +126,11 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [6.9](https://smcgown.com/blog/kubernetes/6-9-api-groups/) | API Groups | Fortgeschritten | ●●●○○ | core vs. named groups; kubectl proxy | API groups, kubectl proxy | 1.4 |
-| ⬜ | [6.10](https://smcgown.com/blog/kubernetes/6-10-authorization/) | Autorisierung | Fortgeschritten | ●●●○○ | Node, ABAC, RBAC, Webhook; AlwaysAllow/Deny | Authorization modes | 6.1 |
-| ⬜ | [6.11](https://smcgown.com/blog/kubernetes/6-11-rbac/) | RBAC | Fortgeschritten | ●●●○○ | Role, RoleBinding, auth can-i | Role, RoleBinding | 6.10 |
-| ⬜ | [6.12](https://smcgown.com/blog/kubernetes/6-12-cluster-roles-and-role-bindings/) | ClusterRoles & Bindings | Fortgeschritten | ●●●○○ | Cluster-weite Ressourcen vs. Namespaces | ClusterRole, ClusterRoleBinding | 6.11 |
-| ⬜ | [6.13](https://smcgown.com/blog/kubernetes/6-13-service-accounts/) | ServiceAccounts | Produktion | ●●●●○ | Token-Änderungen in 1.22 und 1.24 | ServiceAccount, TokenRequest | 6.11 |
+| ✅ | [6.9](https://smcgown.com/blog/kubernetes/6-9-api-groups/) | API Groups | Fortgeschritten | ●●●○○ | core vs. named groups; kubectl proxy | API groups, kubectl proxy | 1.4 |
+| ✅ | [6.10](https://smcgown.com/blog/kubernetes/6-10-authorization/) | Autorisierung | Fortgeschritten | ●●●○○ | Node, ABAC, RBAC, Webhook; AlwaysAllow/Deny | Authorization modes | 6.1 |
+| ✅ | [6.11](https://smcgown.com/blog/kubernetes/6-11-rbac/) | RBAC | Fortgeschritten | ●●●○○ | Role, RoleBinding, auth can-i | Role, RoleBinding | 6.10 |
+| ✅ | [6.12](https://smcgown.com/blog/kubernetes/6-12-cluster-roles-and-role-bindings/) | ClusterRoles & Bindings | Fortgeschritten | ●●●○○ | Cluster-weite Ressourcen vs. Namespaces | ClusterRole, ClusterRoleBinding | 6.11 |
+| ✅ | [6.13](https://smcgown.com/blog/kubernetes/6-13-service-accounts/) | ServiceAccounts | Produktion | ●●●●○ | Token-Änderungen in 1.22 und 1.24 | ServiceAccount, TokenRequest | 6.11 |
 
 ## Sektor 14 · Workload-Sicherheit – Images, SecurityContext, NetworkPolicies
 

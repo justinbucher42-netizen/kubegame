@@ -1,0 +1,176 @@
+import type { Mission } from '../../core/types'
+import { NODES } from './shared'
+
+export const m131: Mission = {
+  id: 'm-13-1', zoneId: 'z13', order: 1, title: 'API-Gruppen: Wie der API-Server seine Welt gliedert', sourceId: '6.9', difficulty: 3, minutes: 45,
+  alert: 'ZUGRIFFS-ZITADELLE · Bevor du Rechte vergibst, musst du wissen, **worauf**. Die Zitadelle hat Tore – und jedes Tor hat einen Pfad.',
+  briefing: 'Alles in Kubernetes ist eine **REST-Ressource** unter einem Pfad. Die **Core-Gruppe** (`/api/v1`: Pods, Nodes, Services, ConfigMaps …) hat keinen Namen; neuere Funktionen liegen in **benannten Gruppen** (`/apis/apps/v1`, `/apis/rbac.authorization.k8s.io/v1` …). Jede Ressource kennt **Verben** (get, list, create, delete …) – genau diese Dreiheit *Gruppe · Ressource · Verb* verwenden später Rollen.',
+  concepts: [
+    { id: 'ag.core', title: 'Core-Gruppe und benannte Gruppen', skill: 'security', summary: '**Core** (`apiVersion: v1`, URL `/api/v1`): Pods, Nodes, Namespaces, Services, ConfigMaps, Secrets, PV/PVC, ServiceAccounts. **Benannt** (`/apis/GRUPPE/VERSION`): `apps` (Deployments, ReplicaSets …), `batch` (Jobs), `networking.k8s.io`, `rbac.authorization.k8s.io`, `certificates.k8s.io` …. In YAML steht bei Core nur `v1`, bei benannten `gruppe/version`.' },
+    { id: 'ag.paths', title: 'Pfade der API', skill: 'security', summary: '`/version`, `/api`, `/apis`, `/healthz` sind Discovery-/Statuspfade. Ressourcen: `/api/v1/namespaces/NS/pods/NAME` (Core) und `/apis/apps/v1/namespaces/NS/deployments/NAME` (benannt). `kubectl api-resources` zeigt alle Ressourcen mit Kurznamen, Gruppe und ob sie namespaced sind.' },
+    { id: 'ag.verbs', title: 'Verben', skill: 'security', summary: 'Auf Ressourcen wirken Verben: `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, `deletecollection` (plus Sonderfälle wie `exec`, `bind`, `impersonate`). HTTP-Methoden werden zu Verben: GET → get/list/watch, POST → create, PUT → update, PATCH → patch, DELETE → delete.' },
+    { id: 'ag.proxy', title: 'kubectl proxy – nicht kube-proxy', skill: 'security', summary: '`kubectl proxy` startet einen **lokalen HTTP-Proxy** (Standard `127.0.0.1:8001`), der Anfragen mit den Zugangsdaten deiner kubeconfig an den API-Server weiterreicht – damit funktioniert `curl http://localhost:8001/apis` ohne Zertifikate. **kube-proxy** ist etwas völlig anderes: der Node-Dienst für Service-Netzwerkregeln.' },
+    { id: 'ag.rules', title: 'Gruppe in Regeln: apiGroups', skill: 'security', summary: 'In RBAC-Regeln steht die Gruppe unter `apiGroups`: **`[""]`** für Core (leerer String!), `["apps"]` für Deployments, `["*"]` für alle. Wer `deployments` mit `apiGroups: [""]` freigibt, gibt in Wahrheit **nichts** frei.' },
+  ],
+  theory: [
+    {
+      title: 'Core-Gruppe und benannte Gruppen', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Der **kube-apiserver** ist der Mittelpunkt: Du, die Komponenten und die Controller sprechen alle über seine REST-API. Sie ist in **Gruppen** gegliedert, die sich unabhängig voneinander weiterentwickeln.' },
+        { t: 'compare', head: ['Gruppe', 'Pfad', '`apiVersion` im YAML', 'Beispiele'], rows: [
+          ['Core (leer)', '`/api/v1`', '`v1`', 'pods, nodes, namespaces, services, configmaps, secrets, serviceaccounts, persistentvolumes'],
+          ['`apps`', '`/apis/apps/v1`', '`apps/v1`', 'deployments, replicasets, daemonsets, statefulsets'],
+          ['`batch`', '`/apis/batch/v1`', '`batch/v1`', 'jobs, cronjobs'],
+          ['`networking.k8s.io`', '`/apis/networking.k8s.io/v1`', '`networking.k8s.io/v1`', 'ingresses, networkpolicies'],
+          ['`rbac.authorization.k8s.io`', '`/apis/rbac.authorization.k8s.io/v1`', '`rbac.authorization.k8s.io/v1`', 'roles, rolebindings, clusterroles, clusterrolebindings'],
+          ['`certificates.k8s.io`', '`/apis/certificates.k8s.io/v1`', '`certificates.k8s.io/v1`', 'certificatesigningrequests'],
+        ] },
+        { t: 'diagram', id: 'api-groups', caption: 'Wähle einen Pfad: Der Simulator startet `kubectl proxy` und ruft ihn mit `curl` auf.' },
+        { t: 'callout', kind: 'why', title: 'Warum Gruppen?', md: 'Neue Funktionen können als eigene Gruppe mit eigener Versionierung (`v1alpha1` → `v1beta1` → `v1`) heranreifen, ohne die Core-API zu verändern. Auch Erweiterungen (CRDs) bekommen eine eigene Gruppe.' },
+      ],
+    },
+    {
+      title: 'Die API erkunden', level: 'advanced',
+      blocks: [
+        { t: 'code', lang: 'bash', code: '# Direkt, mit Zertifikaten (auf der Control Plane)\ncurl https://localhost:6443/version \\\n  --cacert /etc/kubernetes/pki/ca.crt --cert admin.crt --key admin.key\ncurl https://localhost:6443/apis --cacert … --cert … --key …\n\n# Bequem: kubectl proxy nutzt die kubeconfig\nkubectl proxy &\ncurl http://localhost:8001/apis\ncurl http://localhost:8001/apis/apps/v1\n\nkubectl api-resources\nkubectl api-resources --namespaced=false\nkubectl api-resources --api-group=apps' },
+        { t: 'callout', kind: 'source', title: 'Fehler und Lücken in der Quelle', md: '(1) `curl http://localhost:6443 -k` – Port 6443 spricht **HTTPS**; mit `http://` antwortet der Server „Client sent an HTTP request to an HTTPS server“. Richtig: `https://localhost:6443`. (2) `curl https://kube-test-server:6443/version` ohne Zertifikate liefert `401/403` – direkter Zugriff braucht `--cacert --cert --key` (oder `kubectl proxy`). (3) Die Quelle sagt „kubectl proxy startet einen Proxy auf 8001 mit den Zugangsdaten der kubeconfig“ – korrekt; die Warnung vor der **Verwechslung mit kube-proxy** ist wichtig: beide heißen ähnlich, tun aber Verschiedenes. (4) „Core-Gruppe“ steht in der URL als `/api`, nicht als `/apis/core`; benannte Gruppen liegen unter `/apis`.' },
+      ],
+    },
+    {
+      title: 'Verben und Regeln', level: 'production',
+      blocks: [
+        { t: 'compare', head: ['HTTP', 'Verb', 'Beispielpfad'], rows: [
+          ['GET (Einzelobjekt)', '`get`', '`/api/v1/namespaces/dev/pods/web`'],
+          ['GET (Sammlung)', '`list`', '`/api/v1/namespaces/dev/pods`'],
+          ['GET `?watch=true`', '`watch`', '`/api/v1/namespaces/dev/pods?watch=true`'],
+          ['POST', '`create`', '`/apis/apps/v1/namespaces/dev/deployments`'],
+          ['PUT / PATCH', '`update` / `patch`', '`…/deployments/web`'],
+          ['DELETE', '`delete` / `deletecollection`', '`…/deployments/web`'],
+        ] },
+        { t: 'code', lang: 'yaml', code: 'rules:\n- apiGroups: [""]            # Core: pods, configmaps, services …\n  resources: ["pods"]\n  verbs: ["get", "list"]\n- apiGroups: ["apps"]        # Deployments gehören NICHT zur Core-Gruppe\n  resources: ["deployments"]\n  verbs: ["get", "list", "create"]' },
+        { t: 'callout', kind: 'pitfall', title: 'Typischer Fehler', md: 'Eine Regel mit `apiGroups: [""]` und `resources: ["deployments"]` ist **gültig, aber wirkungslos** – der API-Server prüft nicht, ob die Ressource in der Gruppe existiert. `kubectl api-resources` verrät die richtige Gruppe.' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm131-c1', kind: 'classify', concepts: ['ag.core', 'ag.rules'],
+      prompt: 'In welcher API-Gruppe liegt die Ressource?',
+      categories: ['Core (`apiGroups: [""]`)', '`apps`', 'andere benannte Gruppe'],
+      items: [
+        { text: 'pods', cat: 0, why: 'Core-Gruppe.' }, { text: 'configmaps', cat: 0, why: 'Core-Gruppe.' }, { text: 'nodes', cat: 0, why: 'Core-Gruppe (clusterweit).' },
+        { text: 'deployments', cat: 1, why: 'Gruppe `apps`.' }, { text: 'daemonsets', cat: 1, why: 'Gruppe `apps`.' },
+        { text: 'jobs', cat: 2, why: 'Gruppe `batch`.' }, { text: 'roles', cat: 2, why: 'Gruppe `rbac.authorization.k8s.io`.' },
+      ],
+      hint: '`kubectl api-resources` zeigt in der Spalte APIVERSION die Gruppe.',
+      explain: 'Core-Ressourcen haben im YAML nur `v1`, alle anderen `gruppe/version`. In RBAC-Regeln heißt die Core-Gruppe `""`.',
+    },
+    {
+      id: 'm131-c2', kind: 'lab', concepts: ['ag.proxy', 'ag.paths'],
+      prompt: '**Die API erkunden.** Starte `kubectl proxy` und frage per `curl http://localhost:8001/…` ab: (1) `/api` (Core), (2) `/apis` (benannte Gruppen), (3) `/apis/apps/v1` (welche Ressourcen kennt `apps`?). Sieh dir danach mit `kubectl api-resources --namespaced=false` die clusterweiten Ressourcen an.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: '`kubectl proxy` gestartet', goal: { t: 'ran', re: '^kubectl proxy' } },
+        { text: '`/api` abgefragt', goal: { t: 'ran', re: '^curl .*localhost:8001/api(\\s|$)' } },
+        { text: '`/apis/apps/v1` abgefragt', goal: { t: 'ran', re: '^curl .*localhost:8001/apis/apps/v1' } },
+        { text: 'clusterweite Ressourcen aufgelistet', goal: { t: 'ran', re: '^kubectl api-resources --namespaced=false' } },
+      ],
+      solution: ['kubectl proxy', 'curl -s http://localhost:8001/api', 'curl -s http://localhost:8001/apis', 'curl -s http://localhost:8001/apis/apps/v1', 'kubectl api-resources --namespaced=false'],
+      hint: 'Der Proxy nutzt deine kubeconfig – kein `--cert` nötig.',
+      explain: '`/api` zeigt nur Version `v1` (Core), `/apis` die benannten Gruppen, `/apis/apps/v1` die Ressourcen der Gruppe mit ihren Verben.',
+    },
+    {
+      id: 'm131-c3', kind: 'lab', concepts: ['ag.paths', 'ag.verbs'],
+      prompt: '**Direkt mit Zertifikaten.** Auf der Control Plane (`ssh controlplane`) liegt das Zertifikat `apiserver-kubelet-client` (Gruppe `kubeadm:cluster-admins`). Frage `https://192.168.49.2:6443/version` und `/apis` direkt ab: `--cacert /etc/kubernetes/pki/ca.crt --cert /etc/kubernetes/pki/apiserver-kubelet-client.crt --key /etc/kubernetes/pki/apiserver-kubelet-client.key`. Versuche dann denselben Pfad **ohne** Zertifikat (`-k`) und lies die Antwort.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: '`/version` mit Zertifikaten abgefragt', goal: { t: 'ran', re: '^curl .*--cert /etc/kubernetes/pki/apiserver-kubelet-client\\.crt .*https://192\\.168\\.49\\.2:6443/version' } },
+        { text: '`/apis` mit Zertifikaten abgefragt', goal: { t: 'ran', re: '^curl .*--cert /etc/kubernetes/pki/apiserver-kubelet-client\\.crt .*https://192\\.168\\.49\\.2:6443/apis' } },
+        { text: 'Zugriff ohne Clientzertifikat versucht (`-k`)', goal: { t: 'ran', re: '^curl (-s )?-k .*https://192\\.168\\.49\\.2:6443/' } },
+      ],
+      solution: ['ssh controlplane', 'curl -s --cacert /etc/kubernetes/pki/ca.crt --cert /etc/kubernetes/pki/apiserver-kubelet-client.crt --key /etc/kubernetes/pki/apiserver-kubelet-client.key https://192.168.49.2:6443/version', 'curl -s --cacert /etc/kubernetes/pki/ca.crt --cert /etc/kubernetes/pki/apiserver-kubelet-client.crt --key /etc/kubernetes/pki/apiserver-kubelet-client.key https://192.168.49.2:6443/apis', 'curl -s -k https://192.168.49.2:6443/api/v1/pods'],
+      hint: 'Der Host muss im SAN des Serverzertifikats stehen (`192.168.49.2` steht darin).',
+      explain: 'Ohne Clientzertifikat (oder Token) bist du **anonym** und bekommst 403 – ohne `--cacert` verweigert curl die Verbindung, solange es der CA nicht vertraut (oder du `-k` setzt).',
+    },
+    {
+      id: 'm131-c4', kind: 'terminal', concepts: ['ag.paths', 'ag.core'],
+      prompt: 'Liste nur die Ressourcen der API-Gruppe `apps` auf.',
+      accept: ['^kubectl api-resources --api-group=apps$', '^kubectl api-resources --api-group apps$'],
+      example: 'kubectl api-resources --api-group=apps',
+      output: 'NAME           SHORTNAMES   APIVERSION   NAMESPACED   KIND\ndaemonsets     ds           apps/v1      true         DaemonSet\ndeployments    deploy       apps/v1      true         Deployment\nreplicasets    rs           apps/v1      true         ReplicaSet\nstatefulsets   sts          apps/v1      true         StatefulSet',
+      near: [{ re: '^kubectl api-resources$', msg: 'Das listet alle Gruppen. Filtere mit `--api-group=…`.' }],
+      hint: '`kubectl api-resources --api-group=GRUPPE`',
+      explain: 'Die Spalte APIVERSION nennt `gruppe/version` – diese Gruppe gehört in `apiGroups` der RBAC-Regel.',
+    },
+    {
+      id: 'm131-c5', kind: 'fill', concepts: ['ag.paths', 'ag.verbs'],
+      prompt: 'Ergänze Pfad und Verb.',
+      template: 'Pods des Namespace dev:        GET /{0}/v1/namespaces/dev/pods   → Verb {1}\nDeployments des Namespace dev: GET /{2}/apps/v1/namespaces/dev/deployments',
+      blanks: [
+        { options: ['api', 'apis', 'core', 'v1'], correct: 0, why: 'Core = `/api/v1`.' },
+        { options: ['list', 'get', 'watch', 'create'], correct: 0, why: 'Eine Sammlung abfragen heißt `list`.' },
+        { options: ['apis', 'api', 'apps', 'core'], correct: 0, why: 'Benannte Gruppen liegen unter `/apis/GRUPPE/VERSION`.' },
+      ],
+      hint: 'Core: `/api`, alle anderen: `/apis`.',
+      explain: 'Core `/api/v1/…`; benannte Gruppen `/apis/GRUPPE/VERSION/…`; Sammlung → `list`, Einzelobjekt → `get`.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm131-q1', kind: 'choice', concepts: ['ag.proxy'],
+      prompt: 'Was ist `kubectl proxy`?',
+      options: [
+        { text: 'Ein lokaler HTTP-Proxy zum API-Server, der die Zugangsdaten der kubeconfig verwendet.', why: '' },
+        { text: 'Der Dienst auf jedem Node, der Service-Netzwerkregeln pflegt.', why: 'Das ist **kube-proxy**, ein anderer Bestandteil.' },
+        { text: 'Ein Reverse-Proxy, der Pods ins Internet veröffentlicht.', why: 'Dafür gibt es Services/Ingress.' },
+        { text: 'Ein Werkzeug, das Zertifikate erneuert.', why: 'Das macht `kubeadm certs renew`.' },
+      ],
+      correct: 0,
+      hint: 'Zwei ähnliche Namen, zwei verschiedene Aufgaben.',
+      explain: '`kubectl proxy` = Client-seitig, Zugriff auf die API ohne Zertifikate im curl; `kube-proxy` = DaemonSet/Dienst auf den Nodes.',
+    },
+    {
+      id: 'm131-q2', kind: 'diagnose', concepts: ['ag.rules', 'ag.core'],
+      prompt: 'Der Entwickler darf Deployments laut Rolle erstellen – es klappt aber nicht.',
+      scenario: 'Die Rolle `dev` enthält `apiGroups: [""]`, `resources: ["pods","deployments"]`, `verbs: ["get","list","create"]` und ist an `dana` gebunden. `kubectl create deployment` als dana schlägt fehl.',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl auth can-i create pods --as dana', re: '^kubectl auth can-i create pods --as dana$', out: 'yes', clue: true },
+        { label: 'kubectl auth can-i create deployments.apps --as dana', re: '^kubectl auth can-i create deployments\\.apps --as dana$', out: 'no', clue: true },
+        { label: 'kubectl api-resources --api-group=apps', re: '^kubectl api-resources --api-group=apps$', out: 'deployments   deploy   apps/v1   true   Deployment', clue: true },
+        { label: 'kubectl get nodes', re: '^kubectl get nodes$', out: 'alle Nodes Ready' },
+      ],
+      question: 'Woran liegt es?',
+      options: [
+        { text: 'Deployments gehören zur Gruppe `apps`, die Regel nennt nur die Core-Gruppe `""`. Eine zweite Regel mit `apiGroups: ["apps"]` ergänzen.', why: '' },
+        { text: 'Das Verb `create` darf nicht mit `get` kombiniert werden.', why: 'Verben lassen sich beliebig kombinieren.' },
+        { text: 'RoleBinding und Role müssen im selben Namespace wie die Pods liegen – sie liegen woanders.', why: 'Pods funktionieren ja (`yes`).' },
+        { text: 'Der API-Server muss neu gestartet werden.', why: 'RBAC-Änderungen gelten sofort.' },
+      ],
+      correct: 0,
+      hint: 'Pods ja, Deployments nein – was unterscheidet die beiden?',
+      explain: 'Die Regel ist syntaktisch gültig, aber `deployments` existiert nicht in der Core-Gruppe – der API-Server meldet das nicht. `kubectl auth can-i` deckt solche Lücken auf.',
+    },
+    {
+      id: 'm131-q3', kind: 'multi', concepts: ['ag.core', 'ag.paths', 'ag.verbs'],
+      prompt: 'Welche Aussagen stimmen?',
+      options: [
+        { text: 'Core-Ressourcen erreichst du unter `/api/v1`, benannte Gruppen unter `/apis/GRUPPE/VERSION`.', correct: true, why: 'So ist die API gegliedert.' },
+        { text: '`list` und `get` sind dasselbe Verb.', correct: false, why: '`get` = Einzelobjekt, `list` = Sammlung.' },
+        { text: 'Im YAML steht für Pods `apiVersion: v1`, für Deployments `apps/v1`.', correct: true, why: 'Die Core-Gruppe hat keinen Präfix.' },
+        { text: 'Mit `curl http://localhost:6443` erreichst du den API-Server.', correct: false, why: 'Port 6443 spricht TLS – `https://`.' },
+        { text: '`kubectl api-resources` zeigt auch, ob eine Ressource namespaced ist.', correct: true, why: 'Spalte NAMESPACED.' },
+      ],
+      hint: 'Core hat keinen Namen; 6443 ist TLS.',
+      explain: 'Gruppe, Ressource und Verb bilden später die Bausteine jeder Regel.',
+    },
+  ],
+  reward: { xp: 460, credits: 140, item: 'Pfadfinder-Kompass', lore: 'Du kennst die Tore der Zitadelle: ein Pfad für das Alte, ein anderer für das Neue – und überall ein Verb, das darüber entscheidet, was man tun darf.' },
+  summary: [
+    'Die API gliedert sich in die **Core-Gruppe** (`/api/v1`, YAML: `v1`) und **benannte Gruppen** (`/apis/GRUPPE/VERSION`, YAML: `gruppe/version`).',
+    '**Verben**: get, list, watch, create, update, patch, delete, deletecollection – aus der HTTP-Methode und der Pfadform abgeleitet.',
+    '`kubectl api-resources` zeigt Gruppe, Kurzname, Namespaced und Kind; `kubectl proxy` erlaubt `curl` ohne Zertifikate (≠ kube-proxy!).',
+    'In RBAC-Regeln: `apiGroups: [""]` = Core; falsche Gruppe = gültige, aber wirkungslose Regel.',
+    'Quellkorrekturen: `http://localhost:6443` (muss HTTPS sein); direkter Zugriff braucht Zertifikate; Verwechslung kubectl proxy / kube-proxy.',
+  ],
+}
