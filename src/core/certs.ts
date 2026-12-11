@@ -1,6 +1,6 @@
 // Sektor 12: kubeadm-Zertifikatsverwaltung (check-expiration, renew, init phase certs) und die Certificates API (CertificateSigningRequest).
 import type { SimState, Result } from './kubesim'
-import { PKI_DIR, BASE_MS, DAY, nowMs, nodeFs, readFile, ensureSec, fromPem, toPem, makeCert, newKey, clusterSpecs, dnStr, type CertObj, type DN } from './pki'
+import { PKI_DIR, BASE_MS, DAY, nowMs, nodeFs, readFile, ensureSec, fromPem, toPem, makeCert, newKey, clusterSpecs, dnOf, type CertObj, type DN } from './pki'
 import { sec, cpNode, type Ident } from './auth'
 import type { Hooks } from './ops'
 import { parseYaml, asMap, asList, str } from './sched'
@@ -98,7 +98,10 @@ export function csrApply(st: SimState, cmd: string, doc: Record<string, unknown>
   if (api !== 'certificates.k8s.io/v1') return { out: `error: resource mapping not found for name: "${name}" namespace: "" from "${fname}": no matches for kind "CertificateSigningRequest" in version "${api}"\nensure CRDs are installed first (certificates.k8s.io/v1beta1 wurde in Kubernetes 1.22 entfernt – verwende certificates.k8s.io/v1)`, err: true }
   const inv = (field: string, msg: string) => ({ out: `The CertificateSigningRequest "${name}" is invalid: spec.${field}: ${msg}`, err: true })
   if (csrs(st).some(c => c.name === name)) return { out: `Error from server (AlreadyExists): error when creating "${fname}": certificatesigningrequests.certificates.k8s.io "${name}" already exists`, err: true }
-  const reqRaw = str(spec.request as never) ?? ''
+  let reqRaw = str(spec.request as never) ?? ''
+  // Laborvereinfachung: `request: $(cat DATEI | base64 | tr -d '\n')` wird wie in der echten Shell aufgelöst (dort per Heredoc/Befehlsersetzung)
+  const sub = /^\$\(cat (\S+) \| base64(?: -w ?0)?(?: \| tr -d ['"]?\\n['"]?)?\)$/.exec(reqRaw.trim())
+  if (sub) { const f = st.files[sub[1]]; if (!f) return { out: `error: Datei ${sub[1]} nicht gefunden (Befehlsersetzung in "request" konnte nicht aufgelöst werden)`, err: true }; reqRaw = b64enc(f.text) }
   if (!reqRaw) return inv('request', 'Required value')
   let reqPem = ''
   try { const clean = reqRaw.replace(/\s+/g, ''); if (b64err(clean) !== null) throw new Error('b64'); reqPem = b64dec(clean) } catch { return inv('request', 'Invalid value: "…": base64-Dekodierung fehlgeschlagen (die Datei muss base64-kodiert und ohne Zeilenumbrüche im YAML stehen)') }
@@ -148,7 +151,7 @@ export function kubectlCsr(st: SimState, cmd: string, rest: string[], h: Hooks):
   const o = rest.findIndex(x => x === '-o' || x === '--output'); const fmtO = o >= 0 ? rest[o + 1] : rest.find(x => x.startsWith('-o'))?.slice(2) ?? rest.find(x => x.startsWith('--output='))?.slice(9) ?? ''
   if (cmd === 'describe') {
     if (!list.length) return { out: 'No resources found.' }
-    return { out: list.map(c => `Name:               ${c.name}\nLabels:             <none>\nAnnotations:        <none>\nCreationTimestamp:  ${new Date(BASE_MS + c.created * 1000).toUTCString()}\nRequesting User:    ${c.requestor}\nSigner:             ${c.signer}\nStatus:             ${c.failed ? 'Failed' : c.state}\nSubject:\n         Common Name:    ${dnStr((fromPem(c.requestPem) as { subject: DN }).subject).replace(/.*CN = /, '')}\nEvents:  <none>${c.failed ? `\nFailed: ${c.failed}` : ''}`).join('\n\n') }
+    return { out: list.map(c => `Name:               ${c.name}\nLabels:             <none>\nAnnotations:        <none>\nCreationTimestamp:  ${new Date(BASE_MS + c.created * 1000).toUTCString()}\nRequesting User:    ${c.requestor}\nSigner:             ${c.signer}\nStatus:             ${c.failed ? 'Failed' : c.state}\nSubject:\n         Common Name:    ${dnOf((fromPem(c.requestPem) as { subject: DN }).subject, 'CN')[0] ?? ''}${dnOf((fromPem(c.requestPem) as { subject: DN }).subject, 'O').length ? `\n         Organization:   ${dnOf((fromPem(c.requestPem) as { subject: DN }).subject, 'O').join(', ')}` : ''}\nEvents:  <none>${c.failed ? `\nFailed: ${c.failed}` : ''}`).join('\n\n') }
   }
   if (fmtO.startsWith('jsonpath')) {
     const p = /\{([^}]*)\}/.exec(fmtO)?.[1] ?? ''; const c = list[0]; if (!c) return { out: '' }

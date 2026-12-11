@@ -112,6 +112,13 @@ describe('Certificates API', () => {
     expect(last(st, 'kubectl get csr sally').out).toMatch(/Denied/)
     expect(last(st, 'kubectl certificate approve gibtsnicht').out).toMatch(/NotFound/)
   })
+  it('request: $(cat DATEI | base64 | tr -d \'\\n\') wird aufgelöst; describe zeigt Organization', () => {
+    const st = sim()
+    go(st, 'openssl genrsa -out m.key 2048', 'openssl req -new -key m.key -subj "/CN=mallory/O=system:masters" -out m.csr')
+    st.files['m.yaml'] = { text: CSR_YAML().replace('sally', 'mallory').replace('sally.csr', 'm.csr'), kind: 'Object' }
+    expect(last(st, 'kubectl apply -f m.yaml').out).toMatch(/mallory created/)
+    expect(last(st, 'kubectl describe csr mallory').out).toMatch(/Common Name:\s+mallory\n\s+Organization:\s+system:masters/)
+  })
   it('defekter Signer (Schlüssel fehlt): bleibt Approved ohne Zertifikat', () => {
     const st = sim({ pki: { noSigner: true } }); prep(st, CSR_YAML()); go(st, 'kubectl apply -f sally-csr.yaml', 'kubectl certificate approve sally')
     expect(last(st, 'kubectl get csr').out).toMatch(/sally.*\bApproved\s*$/m)
@@ -161,5 +168,11 @@ describe('kubeconfig', () => {
     go(st, 'kubectl config set-cluster lab --server=https://192.168.49.2:6443 --certificate-authority=/root/u.crt --kubeconfig /tmp/neu')
     expect(last(st, 'kubectl --context c get pods').out).toMatch(/certificate signed by unknown authority/)
     expect(last(st, 'kubectl config set-credentials x --client-certificate=/nope.crt --embed-certs=true --kubeconfig /tmp/neu').out).toMatch(/no such file/)
+  })
+  it('sed -i am Arbeitsplatz: Trennzeichen # und | neben /', () => {
+    const st = sim({ files: { 'a.conf': { text: 'server: https:host:1\nca: /x/etcd/ca.crt\n', kind: 'Object' } } })
+    go(st, "sed -i 's#https:host#https://host#' a.conf", "sed -i 's|/x/etcd/ca.crt|/x/ca.crt|' a.conf")
+    expect(st.files['a.conf'].text).toBe('server: https://host:1\nca: /x/ca.crt\n')
+    expect(last(st, "sed -i 's/nix/y/' a.conf").out).toMatch(/kommt in a\.conf nicht vor/)
   })
 })

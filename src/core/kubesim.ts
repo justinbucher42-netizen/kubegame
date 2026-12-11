@@ -901,7 +901,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   if (args[0] === 'sed' && args[1] === '-i') {
     // Das Skript wird aus der Rohzeile gelesen, damit Anführungszeichen im Ersatztext (z. B. value: "3306") erhalten bleiben.
     const raw = /^sed\s+-i\s+(['"])(.*)\1\s+(\S+)\s*$/.exec(line)
-    const m = /^s\/(.+?)\/(.*?)\/g?$/.exec(raw ? raw[2] : (args[2] ?? '').replace(/^['"]|['"]$/g, '')); const fname = raw ? raw[3] : args[3]; const f = st.files[fname]
+    const mm = /^s([/#|])(.+?)\1(.*?)\1g?$/.exec(raw ? raw[2] : (args[2] ?? '').replace(/^['"]|['"]$/g, '')); const m = mm ? [mm[0], mm[2], mm[3]] : null; const fname = raw ? raw[3] : args[3]; const f = st.files[fname]
     if (!m || !f) return { out: 'Nutzung im Labor: sed -i \'s/ALT/NEU/\' DATEI', err: true }
     if (!f.text.includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fname} nicht vor (Datei unverändert)`, err: true }
     f.text = f.text.split(m[1]).join(m[2].replace(/\\n/g, '\n')); return { out: '' }
