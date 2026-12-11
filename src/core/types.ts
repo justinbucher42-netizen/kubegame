@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'drain-sim' | 'skew-matrix' | 'upgrade-flow' | 'etcd-backup'
-  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map' | 'api-groups' | 'rbac-scope' | 'authz-modes' | 'sa-tokens'
+  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map' | 'api-groups' | 'rbac-scope' | 'authz-modes' | 'sa-tokens' | 'img-pull' | 'sec-ctx' | 'netpol-flow'
   | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'

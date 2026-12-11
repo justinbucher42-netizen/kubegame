@@ -52,9 +52,9 @@ export const m134: Mission = {
       prompt: 'Ist die Ressource **namespaced** oder **clusterweit**?',
       categories: ['namespaced', 'clusterweit'],
       items: [
-        { text: 'pods', cat: 0, why: 'Liegt in einem Namespace.' }, { text: 'deployments', cat: 0, why: 'Liegt in einem Namespace.' }, { text: 'roles', cat: 0, why: 'Rollen sind namespaced.' },
+        { text: 'pods', cat: 0, why: 'Liegt in einem Namespace.' }, { text: 'deployments', cat: 0, why: 'Liegt in einem Namespace.' }, { text: 'roles (Role)', cat: 0, why: 'Rollen sind namespaced.' },
         { text: 'nodes', cat: 1, why: 'Ein Node gehört keinem Namespace.' }, { text: 'persistentvolumes', cat: 1, why: 'PVs sind clusterweit (PVCs namespaced).' },
-        { text: 'namespaces', cat: 1, why: 'Namespaces liegen in keinem Namespace.' }, { text: 'certificatesigningrequests', cat: 1, why: 'CSRs sind clusterweit.' }, { text: 'clusterroles', cat: 1, why: 'Clusterweit.' },
+        { text: 'namespaces', cat: 1, why: 'Namespaces liegen in keinem Namespace.' }, { text: 'certificatesigningrequests', cat: 1, why: 'CSRs sind clusterweit.' }, { text: 'clusterroles (ClusterRole)', cat: 1, why: 'Clusterweit.' },
       ],
       hint: '`kubectl api-resources --namespaced=false`.',
       explain: 'Ob eine Ressource namespaced ist, entscheidet, welche RBAC-Objekte Rechte darauf vergeben können.',

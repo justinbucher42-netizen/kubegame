@@ -184,14 +184,16 @@ export function connect(st: SimState, src: SPod, host: string, port: number, pro
   const w = wx(st); const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(host)
   let svcPort = port; let target: Peer | undefined; let name = host
   const ext = w.seed.externals?.find(e => e.ip === host || e.name === host)
-  if (!isIp && !ext) { // DNS-Auflösung braucht Egress nach kube-dns (UDP 53)
+  if (!isIp) { // DNS-Auflösung braucht Egress nach kube-dns (UDP 53)
     if (!dirAllows(st, 'Egress', src, DNS, 'UDP', 53, DNS.ports)) return { r: 'dns', why: 'Egress-Regel erlaubt kein DNS (UDP 53)' }
-    const m = /^([^.]+)(?:\.([^.]+))?(?:\.svc(?:\.cluster\.local)?)?$/.exec(host); const sv = m && st.svcs.find(s => s.name === m[1] && s.ns === (m[2] ?? src.ns))
-    if (!sv) return { r: 'dns' }
-    if (port !== sv.port) return { r: 'refused' }
-    const ep = st.pods.find(p => p.ns === sv.ns && isUp(p) && Object.entries(sv.selector).every(([k, v]) => p.labels[k] === v)); if (!ep) return { r: 'refused', why: 'Service ohne Endpunkte' }
-    target = podPeer(ep); svcPort = sv.targetPort; name = ep.name
-  } else if (isIp && !ext) {
+    if (!ext) {
+      const m = /^([^.]+)(?:\.([^.]+))?(?:\.svc(?:\.cluster\.local)?)?$/.exec(host); const sv = m && st.svcs.find(s => s.name === m[1] && s.ns === (m[2] ?? src.ns))
+      if (!sv) return { r: 'dns' }
+      if (port !== sv.port) return { r: 'refused' }
+      const ep = st.pods.find(p => p.ns === sv.ns && isUp(p) && Object.entries(sv.selector).every(([k, v]) => p.labels[k] === v)); if (!ep) return { r: 'refused', why: 'Service ohne Endpunkte' }
+      target = podPeer(ep); svcPort = sv.targetPort; name = ep.name
+    }
+  } else if (!ext) {
     const sv = st.svcs.find(s => s.clusterIP === host)
     if (sv) { const ep = st.pods.find(p => p.ns === sv.ns && isUp(p) && Object.entries(sv.selector).every(([k, v]) => p.labels[k] === v)); if (!ep || port !== sv.port) return { r: 'refused' }; target = podPeer(ep); svcPort = sv.targetPort; name = ep.name }
     else { const pp = st.pods.find(p => p.ip === host); if (!pp) return { r: 'noroute' }; target = podPeer(pp); name = pp.name }

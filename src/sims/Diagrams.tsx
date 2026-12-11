@@ -15,6 +15,7 @@ import { DrainSim, SkewMatrix, UpgradeFlow, EtcdBackup } from './Ops'
 import { AuthPipeline, PkiChain, TlsMatrix } from './Security'
 import { CertHealth, CsrFlow, KubeconfigMap } from './Certs'
 import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
+import { ImgPull, SecCtx, NetPol } from './Wsec'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -216,6 +217,9 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'rbac-scope': return <RbacScope />
     case 'authz-modes': return <AuthzModes />
     case 'sa-tokens': return <SaTokens />
+    case 'img-pull': return <ImgPull />
+    case 'sec-ctx': return <SecCtx />
+    case 'netpol-flow': return <NetPol />
     case 'cert-health': return <CertHealth />
     case 'csr-flow': return <CsrFlow />
     case 'kubeconfig-map': return <KubeconfigMap />

@@ -462,6 +462,8 @@ const kindOf = (s: string) => { const k = (s ?? '').replace(/\/.*$/, ''); return
 export interface Result { out: string; err?: boolean; /** `echo` ohne -n: hängt beim Weiterreichen per Pipe einen Zeilenumbruch an */ trail?: boolean }
 
 const TOP_OK = ['apiVersion', 'kind', 'metadata', 'spec', 'status']
+const PSC_OK = ['runAsUser', 'runAsGroup', 'runAsNonRoot', 'fsGroup', 'fsGroupChangePolicy', 'supplementalGroups', 'seccompProfile', 'seLinuxOptions', 'sysctls', 'windowsOptions', 'appArmorProfile', 'supplementalGroupsPolicy']
+const CSC_OK = ['allowPrivilegeEscalation', 'capabilities', 'privileged', 'procMount', 'readOnlyRootFilesystem', 'runAsGroup', 'runAsNonRoot', 'runAsUser', 'seLinuxOptions', 'seccompProfile', 'windowsOptions', 'appArmorProfile']
 const SPEC_OK = ['containers', 'initContainers', 'nodeName', 'nodeSelector', 'tolerations', 'affinity', 'restartPolicy', 'volumes', 'serviceAccountName', 'serviceAccount', 'priorityClassName', 'schedulerName', 'hostNetwork', 'terminationGracePeriodSeconds', 'imagePullSecrets', 'securityContext', 'dnsPolicy', 'topologySpreadConstraints']
 const CONT_OK = ['restartPolicy', 'lifecycle', 'stdin', 'tty', 'terminationMessagePath', 'name', 'image', 'ports', 'env', 'envFrom', 'resources', 'command', 'args', 'volumeMounts', 'imagePullPolicy', 'livenessProbe', 'readinessProbe', 'startupProbe', 'securityContext', 'workingDir']
 /** Strenge Feldprüfung wie der API-Server („strict decoding“): unbekannte Felder werden abgelehnt. */
@@ -472,6 +474,11 @@ function strictCheck(kind: string, doc: Record<string, unknown>, spec: Record<st
     for (const k of Object.keys(spec)) if (!SPEC_OK.includes(k)) return bad('spec.' + k)
     const cs = Array.isArray(spec.containers) ? spec.containers : []
     for (let i = 0; i < cs.length; i++) for (const k of Object.keys((cs[i] ?? {}) as object)) if (!CONT_OK.includes(k)) return bad(`spec.containers[${i}].${k}`)
+    if (kind === 'Pod') {
+      const psc = asMap(spec.securityContext as never); for (const k of Object.keys(psc)) if (!PSC_OK.includes(k)) return bad(`spec.securityContext.${k}`)
+      for (let i = 0; i < cs.length; i++) { const sc = asMap(asMap(cs[i] as never).securityContext as never); for (const k of Object.keys(sc)) if (!CSC_OK.includes(k)) return bad(`spec.containers[${i}].securityContext.${k}`) }
+      if (spec.imagePullSecret !== undefined) return bad('spec.imagePullSecret')
+    }
   }
   return null
 }

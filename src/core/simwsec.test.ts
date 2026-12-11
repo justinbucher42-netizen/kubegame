@@ -161,7 +161,7 @@ describe('NetworkPolicies', () => {
     expect(last(st, 'kubectl exec db -- nc -zv -w 2 192.168.5.10 80').out).toMatch(/open/)
     expect(last(st, 'kubectl exec db -- nc -zv -w 2 192.168.5.10 22').out).toMatch(/timed out/)
     expect(last(st, `kubectl exec db -- nc -zv -w 2 ${ip(st, 'web')} 80`).out).toMatch(/timed out/) // Egress zu Pods gesperrt
-    expect(last(st, 'kubectl exec db -- nc -zv -w 2 backup 80').out).toMatch(/open/) // externer Name ist bekannt
+    expect(last(st, 'kubectl exec db -- nc -zv -w 2 backup 80').out).toMatch(/getaddrinfo/) // der Name braucht DNS – und Egress nach kube-dns ist gesperrt
     expect(last(st, 'kubectl exec db -- curl -s --max-time 2 db-svc:3306').out).toMatch(/Could not resolve host/) // DNS (UDP 53) nicht erlaubt
   })
   it('Service-Zugriff: Policy gilt für den Ziel-Pod; flannel erzwingt keine Policies', () => {
