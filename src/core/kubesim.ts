@@ -851,7 +851,7 @@ const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L
 /** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
 function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
 export function run(st: SimState, raw: string, piped = false): Result {
-  { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
+  { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); secWatch(st); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
   if (!piped) { st.t += 9; advance(st) }
   const line = raw.trim().replace(/^\$\s*/, '')
   if (!piped) st.history.push(line)
@@ -1520,7 +1520,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'deploy': { const ns = g.ns ?? 'default'; const d = st.deploys.find(d => d.name === g.name && d.ns === ns); if (!d) return false
       const running = podsOfDeploy(st, d).length
       return (g.image === undefined || d.image === g.image) && (g.replicas === undefined || (d.replicas === g.replicas && running === g.replicas)) }
-    case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
+    case 'tok': case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n

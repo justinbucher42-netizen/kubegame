@@ -12,6 +12,7 @@ import { MetricsPipeline, LogPaths, RolloutStrategy, RolloutHistory } from './Ob
 import { CommandArgs, ConfigInject, EncryptionOrder } from './Config'
 import { PodShare, InitFlow, ProbeSim } from './Pods'
 import { DrainSim, SkewMatrix, UpgradeFlow, EtcdBackup } from './Ops'
+import { AuthPipeline, PkiChain, TlsMatrix } from './Security'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -208,6 +209,9 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'pod-share': return <PodShare />
     case 'init-flow': return <InitFlow />
     case 'probe-sim': return <ProbeSim />
+    case 'auth-pipeline': return <AuthPipeline />
+    case 'pki-chain': return <PkiChain />
+    case 'tls-matrix': return <TlsMatrix />
     case 'cmd-args': return <CommandArgs />
     case 'cfg-inject': return <ConfigInject />
     case 'enc-order': return <EncryptionOrder />

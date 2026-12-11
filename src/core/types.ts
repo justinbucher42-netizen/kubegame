@@ -87,6 +87,7 @@ export interface ScheduleTask extends TaskBase {
 }
 /** Deklarative Ziele für Labor-Aufgaben (gegen den simulierten Cluster geprüft) */
 export type LabGoal =
+  | { t: 'tok'; token: string; user: string }                    // Token wird (nach Neustart) als dieser Benutzer erkannt
   | { t: 'apiup'; up: boolean }                                  // Sektor 11: kube-apiserver läuft (nicht abgestürzt/startend)
   | { t: 'flag'; name: string; re?: string; absent?: boolean }   // Flag im kube-apiserver-Manifest
   | { t: 'can'; user: string; groups?: string[]; verb: string; resource: string; group?: string; ns?: string; name?: string; yes?: boolean }

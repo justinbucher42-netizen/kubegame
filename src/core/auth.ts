@@ -31,8 +31,8 @@ export interface RRole { name: string; ns?: string; rules: Rule[]; created: numb
 export interface Subject { kind: string; name: string; ns?: string }
 export interface RBinding { name: string; ns?: string; subjects: Subject[]; roleRef: { kind: string; name: string }; created: number }
 export interface ApiCfg { tokenFile?: string; anonymous: boolean; authz: string[]; clientCa: string; tlsCert: string; tlsKey: string; port: number }
-export interface ApiRt { man: string; cfg: ApiCfg; state: 'running' | 'starting' | 'crash'; upAt: number; err?: string; since: number; attempts: number }
-export interface AuthExt { api?: ApiRt; roles: RRole[]; bindings: RBinding[] }
+export interface ApiRt { tokens?: string; man: string; cfg: ApiCfg; state: 'running' | 'starting' | 'crash'; upAt: number; err?: string; since: number; attempts: number }
+export interface AuthExt { mat?: boolean; api?: ApiRt; roles: RRole[]; bindings: RBinding[] }
 type Sec = SecState & Partial<AuthExt>
 export const sec = (st: SimState): SecState & AuthExt => {
   const s = ensureSec(st) as Sec
@@ -75,7 +75,7 @@ function containerFile(st: SimState, f: ReturnType<typeof flagsOf>, path: string
   const hostPath = host.replace(/\/$/, '') + path.slice(m.mountPath.replace(/\/$/, '').length)
   return readFile(st, hostPath, cpNode(st).name)
 }
-export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: string } {
+export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: string; tokens?: string } {
   const f = flagsOf(text); if (!f.ok) return { err: 'E0611 09:14:07.1 1 run.go:74] "command failed" err="Pod-Manifest nicht lesbar (YAML-Fehler)"' }
   for (const [k] of f.flags) if (!KNOWN.has(k)) return { err: `Error: unknown flag: --${k}\nUsage:\n  kube-apiserver [flags]\n(Hinweis: ${k === 'basic-auth-file' ? '`--basic-auth-file` wurde mit Kubernetes 1.19 entfernt' : 'dieses Flag kennt der kube-apiserver nicht'}.)` }
   const get = (n: string) => f.flags.find(x => x[0] === n)?.[1]
@@ -94,26 +94,29 @@ export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: stri
   if (tc && tk && tc.t === 'cert' && tk.t === 'key' && tc.keyId !== tk.id) return { err: 'E0611 09:14:07.5 1 run.go:74] "command failed" err="tls: private key does not match public key"' }
   const ca = fromPem(containerFile(st, f, get('client-ca-file') ?? '') ?? '')
   if (get('client-ca-file') && (!ca || ca.t !== 'cert')) return { err: 'E0611 09:14:07.6 1 run.go:74] "command failed" err="--client-ca-file: kein gültiges CA-Zertifikat (PEM)"' }
-  return { cfg: { tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
+  return { tokens: tf ? containerFile(st, f, tf) : undefined, cfg: { tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
 }
 const defaultCfg: ApiCfg = { anonymous: true, authz: ['Node', 'RBAC'], clientCa: '/etc/kubernetes/pki/ca.crt', tlsCert: '/etc/kubernetes/pki/apiserver.crt', tlsKey: '/etc/kubernetes/pki/apiserver.key', port: 6443 }
 const RESTART_S = 30
 export function apiRt(st: SimState): ApiRt { secWatch(st); return sec(st).api! }
 export function secWatch(st: SimState) {
   const s = sec(st); const cp = cpNode(st); if (!cp) return
-  const text = cp.manifests['kube-apiserver.yaml'] ?? DEFAULT_API
+  const present = 'kube-apiserver.yaml' in cp.manifests
+  if (present) s.mat = true
+  const text = present ? cp.manifests['kube-apiserver.yaml'] : s.mat ? '' : DEFAULT_API
   if (!s.api) {
-    const r = text === DEFAULT_API ? { cfg: defaultCfg } : evaluate(st, text)
-    s.api = { man: text, cfg: r.cfg ?? defaultCfg, state: r.err ? 'crash' : 'running', upAt: 0, err: r.err, since: st.t, attempts: 0 }; return
+    const r = text === DEFAULT_API ? { cfg: defaultCfg, tokens: undefined } : evaluate(st, text)
+    s.api = { man: text, cfg: r.cfg ?? defaultCfg, state: r.err ? 'crash' : 'running', upAt: 0, err: r.err, since: st.t, attempts: 0, tokens: r.tokens }; return
   }
   const a = s.api
+  if (!present && s.mat) { if (a.man !== '') { a.man = ''; a.since = st.t; a.attempts++ } a.state = 'crash'; a.err = '(Der Container wurde gestoppt: Das Static-Pod-Manifest wurde aus /etc/kubernetes/manifests entfernt.)'; return }
   if (text !== a.man) {
     const r = evaluate(st, text); a.man = text; a.since = st.t; a.attempts++
-    if (r.err) { a.state = 'crash'; a.err = r.err } else { a.state = 'starting'; a.err = undefined; a.cfg = r.cfg!; a.upAt = st.t + RESTART_S }
+    if (r.err) { a.state = 'crash'; a.err = r.err } else { a.state = 'starting'; a.err = undefined; a.cfg = r.cfg!; a.tokens = r.tokens; a.upAt = st.t + RESTART_S }
   } else if (a.state === 'starting' && st.t >= a.upAt) a.state = 'running'
   else if (a.state === 'crash') {
     // Datei-Abhängigkeiten können sich ändern (z. B. neue Token-Datei) – das kubelet startet den Container mit Backoff neu
-    const r = evaluate(st, text); if (!r.err) { a.state = 'starting'; a.err = undefined; a.cfg = r.cfg!; a.upAt = st.t + RESTART_S / 2 }
+    const r = evaluate(st, text); if (!r.err) { a.state = 'starting'; a.err = undefined; a.cfg = r.cfg!; a.tokens = r.tokens; a.upAt = st.t + RESTART_S / 2 }
   }
 }
 export const apiRunning = (st: SimState) => apiRt(st).state === 'running'
@@ -124,8 +127,8 @@ export function ensureApiManifest(st: SimState) { const cp = cpNode(st); if (cp 
 // ---------- Identität ----------
 export interface Ident { user: string; groups: string[]; kind: 'cert' | 'token' | 'anonymous' }
 function tokenUser(st: SimState, token: string): Ident | null {
-  const cfg = apiRt(st).cfg; if (!cfg.tokenFile) return null
-  const f = flagsOf(apiRt(st).man); const text = containerFile(st, f, cfg.tokenFile); if (!text) return null
+  const rt = apiRt(st); if (!rt.cfg.tokenFile) return null
+  const text = rt.tokens; if (!text) return null   // die Token-Datei wird nur beim Start des API-Servers gelesen
   for (const l of text.split('\n')) {
     if (!l.trim()) continue
     const cols = parseCsvLine(l); if (cols.length < 3 || cols[0] !== token) continue
@@ -367,16 +370,26 @@ export function secCmd(st: SimState, line: string, args: string[], rerun: (l: st
       const l = listDir(merged, path); if (l) return { out: l.join('  ') }
     }
   }
+  if (a0 === 'mv' && args[1] && args[2]) {
+    const [src, dst] = args.filter(x => !x.startsWith('-')).slice(1); const inMan = (p: string) => p.replace(/\/[^/]*$/, '') === n.staticPath
+    if (inMan(src)) {
+      const fn = src.split('/').pop()!; const t = n.manifests[fn]; if (t === undefined) return { out: `mv: cannot stat '${src}': No such file or directory`, err: true }
+      delete n.manifests[fn]; if (inMan(dst)) n.manifests[dst.split('/').pop()!] = t; else st.files[dst.endsWith('/') ? dst + fn : dst] = { text: t, kind: 'Object' }
+      h.reconcile(st); return { out: '' }
+    }
+    if (inMan(dst)) { const f = st.files[src]; if (!f) return { out: `mv: cannot stat '${src}': No such file or directory`, err: true }; n.manifests[dst.endsWith('/') ? src.split('/').pop()! : dst.split('/').pop()!] = f.text; delete st.files[src]; h.reconcile(st); return { out: '' } }
+    if (st.files[src]) { st.files[dst] = st.files[src]; delete st.files[src]; return { out: '' } }
+  }
   if (a0 === 'rm' && args[1]) { const t = args.filter(x => !x.startsWith('-'))[1]; if (fs[t] !== undefined) { delete fs[t]; return { out: '' } } }
   if (a0 === 'cp' && args[1] && args[2] && fs[args[1]] !== undefined) { fs[args[2]] = fs[args[1]]; return { out: '' } }
   if (a0 === 'crictl' && n.role === 'control-plane' && (args[1] === 'logs' || (args[1] === 'ps' && args.includes('-a')))) {
     const rt = apiRt(st); const sys = ['etcd', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler']
     if (args[1] === 'ps') {
-      const rows = sys.map((x, i) => { const api = x === 'kube-apiserver'; const att = api ? rt.attempts + (rt.state === 'crash' ? Math.floor((st.t - rt.since) / 40) : 0) : 0; return [hexId(i + 1 + (api ? att * 10 : 0)), `registry.k8s.io/${x}:v1.30.0`, '2 days ago', api && rt.state === 'crash' ? 'Exited' : 'Running', x, String(att), `p${String(i + 1).padStart(11, '0')}`, `${x}-${n.name}`] })
+      const rows = sys.map((x, i) => { const api = x === 'kube-apiserver'; const att = api ? rt.attempts + (rt.state === 'crash' ? Math.floor((st.t - rt.since) / 40) : 0) : 0; return [hexId(i + 1 + (0)), `registry.k8s.io/${x}:v1.30.0`, '2 days ago', api && rt.state === 'crash' ? 'Exited' : 'Running', x, String(att), `p${String(i + 1).padStart(11, '0')}`, `${x}-${n.name}`] })
       return { out: h.table([['CONTAINER', 'IMAGE', 'CREATED', 'STATE', 'NAME', 'ATTEMPT', 'POD ID', 'POD'], ...rows]) }
     }
-    const id = args[2] ?? ''; const att = rt.attempts + (rt.state === 'crash' ? Math.floor((st.t - rt.since) / 40) : 0)
-    if (id === hexId(2 + att * 10)) return { out: rt.state === 'crash' ? (rt.err ?? '') : `I0611 09:14:07.0 1 secure_serving.go:213] Serving securely on [::]:${rt.cfg.port}` }
+    const id = args[2] ?? ''
+    if (id === hexId(2)) return { out: rt.state === 'crash' ? (rt.err ?? '') : `I0611 09:14:07.0 1 secure_serving.go:213] Serving securely on [::]:${rt.cfg.port}` }
     if (/^a1b2c3d4e5\d$/.test(id) || /^a1b2c3d4e5f\d$/.test(id)) return { out: 'I0611 09:14:07.0 1 main.go:1] (Log dieses Containers: im Labor ohne Besonderheiten)' }
     return { out: `E0611 rpc error: code = NotFound desc = an error occurred when try to find container "${id}": not found`, err: true }
   }
@@ -387,11 +400,12 @@ export function secCmd(st: SimState, line: string, args: string[], rerun: (l: st
 export function authGoal(st: SimState, g: LabGoal): boolean | undefined {
   const gg = g as unknown as Record<string, unknown>
   switch (g.t as string) {
+    case 'tok': return tokenUser(st, gg.token as string)?.user === (gg.user as string)
     case 'apiup': return (apiRt(st).state === 'running') === (gg.up as boolean)
     case 'flag': { const t = cpNode(st).manifests['kube-apiserver.yaml'] ?? DEFAULT_API; const v = flagVal(t, gg.name as string); if (v === undefined) return gg.absent === true; return gg.absent === true ? false : gg.re ? new RegExp(gg.re as string).test(v) : true }
     case 'can': { const id: Ident = { user: gg.user as string, groups: [...((gg.groups as string[]) ?? []), 'system:authenticated'], kind: 'token' }; return can(st, id, { verb: gg.verb as string, group: (gg.group as string) ?? '', resource: gg.resource as string, ns: gg.ns as string | undefined, name: gg.name as string | undefined }, ['Node', 'RBAC']) === (gg.yes !== false) }
     case 'pki': {
-      const t = readFile(st, gg.path as string); if (t === undefined) return false
+      const cpn = cpNode(st).name; const t = readFile(st, gg.path as string, cpn); if (t === undefined) return false
       const o = fromPem(t); if (!o || o.t !== (gg.kind as string)) return false
       if (o.t === 'cert') {
         if (gg.cn !== undefined && cnOf(o.subject) !== gg.cn) return false
@@ -400,7 +414,7 @@ export function authGoal(st: SimState, g: LabGoal): boolean | undefined {
         if (gg.ca !== undefined && o.ca !== gg.ca) return false
         if (gg.san && !(gg.san as string[]).every(s => o.san.includes(s))) return false
         if (gg.org !== undefined && !dnOf(o.subject, 'O').includes(gg.org as string)) return false
-        if (gg.verifies) { const ca = readPem(st, gg.verifies as string); if (ca?.t !== 'cert' || verifyCert(o, ca, nowMs(st))) return false }
+        if (gg.verifies) { const ca = readPem(st, gg.verifies as string, cpn); if (ca?.t !== 'cert' || verifyCert(o, ca, nowMs(st))) return false }
       }
       if (o.t === 'csr') { if (gg.cn !== undefined && cnOf(o.subject) !== gg.cn) return false }
       if (gg.bitsMin !== undefined && ((o as { bits?: number }).bits ?? 0) < (gg.bitsMin as number)) return false

@@ -181,3 +181,24 @@ describe('RBAC und kubectl --token', () => {
     expect(last(st, 'curl -s -k https://localhost:6443/api/v1/pods').out).toMatch(/"code": 401/)
   })
 })
+
+describe('Token-Datei: Neustart, Leerzeichen', () => {
+  const man = apiManifest({ flags: ['--token-auth-file=/tmp/users/t.csv'], mounts: [{ name: 'u', mountPath: '/tmp/users', hostPath: '/tmp/users' }] })
+  const mk = (tokens: string) => newSim({ nodes: [{ name: 'controlplane', role: 'control-plane', manifests: { 'kube-apiserver.yaml': man } }, { name: 'node01' }], files: { '/tmp/users/t.csv': { text: tokens, kind: 'Object' } } })
+  const who = (st: ReturnType<typeof sim>, tok: string) => last(st, `curl -s -k -H "Authorization: Bearer ${tok}" https://localhost:6443/api/v1/pods`).out
+  it('Leerzeichen nach dem Komma werden Teil des Benutzernamens', () => {
+    const st = mk('tok-2, user2,u0002\n'); expect(who(st, 'tok-2')).toMatch(/User \\" user2\\" cannot list/)
+  })
+  it('Änderungen an der Token-Datei wirken erst nach einem Neustart (Manifest raus und wieder rein)', () => {
+    const st = mk('tok-2, user2,u0002\n'); go(st, 'ssh controlplane', 'echo "tok-2,user2,u0002" > /tmp/users/t.csv')
+    expect(who(st, 'tok-2')).toMatch(/\\" user2\\"/)
+    go(st, 'mv /etc/kubernetes/manifests/kube-apiserver.yaml /tmp/kube-apiserver.yaml')
+    expect(last(st, 'kubectl get nodes').out).toMatch(/refused/); expect(last(st, 'crictl ps -a').out).toMatch(/Exited/)
+    go(st, 'mv /tmp/kube-apiserver.yaml /etc/kubernetes/manifests/kube-apiserver.yaml', 'sleep 40')
+    expect(who(st, 'tok-2')).toMatch(/User \\"user2\\" cannot list/)
+  })
+  it('Token-Datei mit zu wenigen Spalten lässt den API-Server abstürzen', () => {
+    const st = mk('tok-1,user1\n'); go(st, 'ssh controlplane')
+    const id = /^(\S+)\s+\S+\s+2 days ago\s+Exited/m.exec(last(st, 'crictl ps -a').out)![1]; expect(last(st, `crictl logs ${id}`).out).toMatch(/at least 3 columns/)
+  })
+})
