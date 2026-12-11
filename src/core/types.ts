@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'drain-sim' | 'skew-matrix' | 'upgrade-flow' | 'etcd-backup'
-  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map'
+  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map' | 'api-groups' | 'rbac-scope' | 'authz-modes' | 'sa-tokens'
   | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'
@@ -90,7 +90,7 @@ export type LabGoal =
   | { t: 'tok'; token: string; user: string }                    // Token wird (nach Neustart) als dieser Benutzer erkannt
   | { t: 'apiup'; up: boolean }                                  // Sektor 11: kube-apiserver läuft (nicht abgestürzt/startend)
   | { t: 'flag'; name: string; re?: string; absent?: boolean }   // Flag im kube-apiserver-Manifest
-  | { t: 'can'; user: string; groups?: string[]; verb: string; resource: string; group?: string; ns?: string; name?: string; yes?: boolean }
+  | { t: 'can'; user: string; groups?: string[]; verb: string; resource: string; group?: string; ns?: string; name?: string; yes?: boolean; live?: boolean }
   | { t: 'kc'; path?: string; current?: string; context?: { name: string; cluster?: string; user?: string; namespace?: string }; cluster?: { name: string; server?: string; ca?: boolean }; user?: { name: string; cert?: boolean; token?: string; embedded?: boolean } }
   | { t: 'whoami'; user: string; path?: string; context?: string }
   | { t: 'tls'; ok?: boolean; host?: string }

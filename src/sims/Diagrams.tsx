@@ -14,6 +14,7 @@ import { PodShare, InitFlow, ProbeSim } from './Pods'
 import { DrainSim, SkewMatrix, UpgradeFlow, EtcdBackup } from './Ops'
 import { AuthPipeline, PkiChain, TlsMatrix } from './Security'
 import { CertHealth, CsrFlow, KubeconfigMap } from './Certs'
+import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -211,6 +212,10 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'init-flow': return <InitFlow />
     case 'probe-sim': return <ProbeSim />
     case 'auth-pipeline': return <AuthPipeline />
+    case 'api-groups': return <ApiGroups />
+    case 'rbac-scope': return <RbacScope />
+    case 'authz-modes': return <AuthzModes />
+    case 'sa-tokens': return <SaTokens />
     case 'cert-health': return <CertHealth />
     case 'csr-flow': return <CsrFlow />
     case 'kubeconfig-map': return <KubeconfigMap />

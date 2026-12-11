@@ -457,7 +457,7 @@ export function authGoal(st: SimState, g: LabGoal): boolean | undefined {
     case 'tok': return tokenUser(st, gg.token as string)?.user === (gg.user as string)
     case 'apiup': return (apiRt(st).state === 'running') === (gg.up as boolean)
     case 'flag': { const t = cpNode(st).manifests['kube-apiserver.yaml'] ?? DEFAULT_API; const v = flagVal(t, gg.name as string); if (v === undefined) return gg.absent === true; return gg.absent === true ? false : gg.re ? new RegExp(gg.re as string).test(v) : true }
-    case 'can': { const id: Ident = { user: gg.user as string, groups: [...((gg.groups as string[]) ?? []), 'system:authenticated'], kind: 'token' }; return can(st, id, { verb: gg.verb as string, group: (gg.group as string) ?? '', resource: gg.resource as string, ns: gg.ns as string | undefined, name: gg.name as string | undefined }, ['Node', 'RBAC']) === (gg.yes !== false) }
+    case 'can': { const id: Ident = { user: gg.user as string, groups: [...((gg.groups as string[]) ?? []), 'system:authenticated'], kind: 'token' }; return can(st, id, { verb: gg.verb as string, group: (gg.group as string) ?? '', resource: gg.resource as string, ns: gg.ns as string | undefined, name: gg.name as string | undefined }, gg.live ? undefined : ['Node', 'RBAC']) === (gg.yes !== false) }
     case 'pki': {
       const cpn = cpNode(st).name; const t = readFile(st, gg.path as string, cpn); if (t === undefined) return false
       const o = fromPem(t); if (!o || o.t !== (gg.kind as string)) return false
