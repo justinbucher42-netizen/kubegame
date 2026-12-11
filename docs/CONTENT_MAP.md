@@ -136,11 +136,11 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [6.14](https://smcgown.com/blog/kubernetes/6-14-image-security/) | Image-Sicherheit | Produktion | ●●●○○ | Registries, Private Images, imagePullSecrets | imagePullSecrets, Registry | 4.4 |
-| ⬜ | [6.15](https://smcgown.com/blog/kubernetes/6-15-docker-security/) | Container-Sicherheit | Produktion | ●●●○○ | Linux-Benutzer, Capabilities | Root, capabilities | 6.14 |
-| ⬜ | [6.16](https://smcgown.com/blog/kubernetes/6-16-security-contexts/) | SecurityContext | Produktion | ●●●○○ | runAsUser, capabilities auf Pod-/Containerebene | securityContext | 6.15 |
-| ⬜ | [6.17](https://smcgown.com/blog/kubernetes/6-17-network-policies/) | NetworkPolicies | Produktion | ●●●○○ | Ingress/Egress-Regeln, Selektoren | NetworkPolicy | 2.2, 8.8 |
-| ⬜ | [6.18](https://smcgown.com/blog/kubernetes/6-18-developing-network-policies/) | NetworkPolicies entwickeln | Produktion | ●●●●○ | Konkrete Regeln mit Namespace/IP-Block-Selektoren | podSelector, namespaceSelector, ipBlock | 6.17 |
+| ✅ | [6.14](https://smcgown.com/blog/kubernetes/6-14-image-security/) | Image-Sicherheit | Produktion | ●●●○○ | Registries, Private Images, imagePullSecrets | imagePullSecrets, Registry | 4.4 |
+| ✅ | [6.15](https://smcgown.com/blog/kubernetes/6-15-docker-security/) | Container-Sicherheit | Produktion | ●●●○○ | Linux-Benutzer, Capabilities | Root, capabilities | 6.14 |
+| ✅ | [6.16](https://smcgown.com/blog/kubernetes/6-16-security-contexts/) | SecurityContext | Produktion | ●●●○○ | runAsUser, capabilities auf Pod-/Containerebene | securityContext | 6.15 |
+| ✅ | [6.17](https://smcgown.com/blog/kubernetes/6-17-network-policies/) | NetworkPolicies | Produktion | ●●●○○ | Ingress/Egress-Regeln, Selektoren | NetworkPolicy | 2.2, 8.8 |
+| ✅ | [6.18](https://smcgown.com/blog/kubernetes/6-18-developing-network-policies/) | NetworkPolicies entwickeln | Produktion | ●●●●○ | Konkrete Regeln mit Namespace/IP-Block-Selektoren | podSelector, namespaceSelector, ipBlock | 6.17 |
 
 ## Sektor 15 · Storage – Volumes, PV, PVC, StorageClass
 

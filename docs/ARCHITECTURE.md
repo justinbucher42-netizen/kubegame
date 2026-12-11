@@ -124,3 +124,13 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Vereinfachungen** (in den Missionen benannt): Webhook-Modus ohne Wirkung; Node-Autorisierer vereinfacht (nur `system:node:`-Identitäten); Pods mit ServiceAccount werden nicht ausgeführt (Zugriff aus dem Pod wird mit `kubectl --token` nachgestellt); `kubectl proxy` nähert nur GET an; ABAC-Policy wird erst beim Neustart gelesen.
 - Tests: `simrbac.test.ts` (17), `authzdiagram.test.ts` (4).
 
+## Sektor 14: Workload-Sicherheit (`core/wsec.ts`)
+- **Zustand**: `ensureSec(st).w` (Seed `LabSeed.wsec`: `cni` calico|flannel, `registries`, `externals`, `imageUsers`). `PodSpec.raw` (sched.ts) hält die Pod-Spezifikation ohne Images, damit Image-Updates keine Spec-Änderung sind; `strictCheck` lehnt unbekannte Felder ab (`spec.securityContext.capabilities`, `spec.imagePullSecret`).
+- **Registry**: `create secret docker-registry` (Typ `kubernetes.io/dockerconfigjson`), `patch serviceaccount` mit `imagePullSecrets`, Pull-Authentifizierung über Pod und ServiceAccount; falsche/fehlende Zugangsdaten → `ImagePullBackOff` mit Event, Heilung sobald gültige Daten existieren (`wsecTick` in `reconcile` und `advance`).
+- **Container-Sicherheit**: `runAsNonRoot` mit Root-Image/`runAsUser: 0` → `CreateContainerConfigError`; Exec-Engine (`id`, `whoami`, `ps`, `/proc/1/status` mit CapInh/Prm/Eff/Bnd/Amb, `capsh --decode`, `ping`, `chown`, `date -s`, `ip`, `mount`, `touch`); Standard-Capabilities (14), privileged = alle. Mini-`docker` nur auf der Workstation (`login`, `run` mit `--user/--cap-add/--cap-drop/--privileged/--read-only`, `ps`, `exec`, `stop`, `rm`).
+- **NetworkPolicy**: Validierung (`podSelector` Pflicht, `ports` als Liste, CIDR/ipBlock), `get/describe/delete netpol`, `kubectl label namespace`, automatisches Label `kubernetes.io/metadata.name`; Auswerter `netCheck`/`connect` (Ingress/Egress, podSelector/namespaceSelector UND/ODER, ipBlock mit except, Ports/endPort/benannte Ports, Service-Auflösung, DNS-Falle: Namen brauchen Egress zu kube-dns UDP 53); `curl`/`wget`/`nc -zv` im Pod. Mit `cni: flannel` werden Policies angenommen, aber nicht durchgesetzt.
+- **Neue Ziele** (`LabGoal`): `netpol`, `net`, `secctx`, `regsecret`, `nslabel`, `podup`.
+- **Diagramme** (`sims/Wsec.tsx`, echter Simulator): `img-pull`, `sec-ctx`, `netpol-flow`.
+- **Vereinfachungen**: Mini-docker ohne `build`; SCTP, NodePort, port-forward nicht modelliert; ipBlock gegen Pod-IPs vereinfacht; seccomp, SELinux/AppArmor und Pod Security Admission nicht modelliert; Netzwerk-Plugin nur als Schalter calico/flannel.
+- Tests: `simwsec.test.ts` (16), `wsecdiagram.test.ts` (3).
+
