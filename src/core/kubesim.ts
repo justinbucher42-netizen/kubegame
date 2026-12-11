@@ -11,6 +11,7 @@ import { initOps, lifecycle, etcdWatch, kubectlOps, hostOps, needsNode, opsGoal,
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { ensureSec } from './pki'
 import { kubeconfigCmd, kcGoal } from './kcfg'
+import { wsecCmd, wsecGoal, wsecTick, wsecInit, netpolApply } from './wsec'
 import { rbacCmd, rbacGoal, saApply, saSecretHook } from './rbac'
 import { certsCmd, kubectlCsr, csrApply } from './certs'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
@@ -82,6 +83,7 @@ export function newSim(seed: LabSeed = {}): SimState {
   }
   st.ops = initOps(seed, st.nodes)
   if (seed.pki) ensureSec(st).ovr = seed.pki
+  if (seed.wsec) wsecInit(st, seed.wsec)
   if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
   for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -308,6 +310,7 @@ function planReplicas(st: SimState, d: SDeploy, name: string) {
 }
 /** Gesundheitszustand der Pods: Image-Fehler (ImagePullBackOff/CrashLoopBackOff) und metrics-server ohne gültige kubelet-Zertifikate. */
 function applyHealth(st: SimState) {
+  wsecTick(st, emit)
   for (const p of st.pods) {
     const r = rsOf(st, p); if (!r || p.node === '' || p.pending) continue
     const fault = imageFault(r.image, st.badImages)
@@ -530,6 +533,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   if (['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(kind)) { if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }; return rbacApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '') }
   if (kind === 'CertificateSigningRequest') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für CertificateSigningRequest werden im Labor nur apply/create unterstützt.', err: true }; return csrApply(st, cmd, doc, fname, { user: 'kubernetes-admin', groups: ['kubeadm:cluster-admins', 'system:authenticated'], kind: 'cert' }) }
   if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
+  if (kind === 'NetworkPolicy') return netpolApply(st, cmd, doc, name, ons, fname, f.text)
   if (kind === 'ServiceAccount') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für ServiceAccount werden im Labor nur apply/create unterstützt.', err: true }; return saApply(st, cmd, doc, name, ons, fname) }
   if (kind === 'ConfigMap' || kind === 'Secret') { const r = cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb); if (kind === 'Secret' && !r.err) saSecretHook(st, doc, name, ons); return r }
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
@@ -576,7 +580,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   }
   return { out: `error: no matches for kind "${kind}" – im Labor nicht unterstützt`, err: true }
 }
-const specKey = (sp?: PodSpec) => JSON.stringify(sp ?? {})
+const specKey = (sp?: PodSpec) => JSON.stringify(sp ?? {}, (k, v) => (k === 'raw' && v ? { ...v, containers: asList(v.containers).map((c: unknown) => ({ ...asMap(c as never), image: undefined })), initContainers: undefined } : v))
 
 function podFileOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[string], fname: string, ns: string, rest: string[]): Result {
   const verb = cmd === 'apply' || cmd === 'create' ? 'creating' : cmd === 'replace' ? 'replacing' : 'diffing'
@@ -865,7 +869,7 @@ function runPipeInner(st: SimState, segs: string[]): Result {
 }
 const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L: cfgLookup(st) }), table, age }
 /** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
-function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
+function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); wsecTick(st, emit); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
 export function run(st: SimState, raw: string, piped = false): Result {
   { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); secWatch(st); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
   if (!piped) { st.t += 9; advance(st) }
@@ -892,7 +896,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const wo = wsecCmd(st, sl, sa, H); if (wo) return wo; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -1540,6 +1544,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'tok': case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
     case 'kc': case 'whoami': case 'tls': case 'csr': return kcGoal(st, g) ?? false
     case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
+    case 'netpol': case 'net': case 'secctx': case 'regsecret': case 'nslabel': case 'podup': return wsecGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n

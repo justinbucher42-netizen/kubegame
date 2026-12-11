@@ -97,6 +97,12 @@ export type LabGoal =
   | { t: 'sa'; name: string; ns?: string; absent?: boolean }
   | { t: 'rbacobj'; kind: 'role' | 'binding'; name: string; ns?: string; cluster?: boolean; absent?: boolean }
   | { t: 'satoken'; name: string; ns?: string; kind?: 'request' | 'secret' }
+  | { t: 'netpol'; name: string; ns?: string; absent?: boolean }
+  | { t: 'net'; from: string; fromNs?: string; to: string; port: number; yes?: boolean }   // Verbindung von Pod zu Host:Port gelingt (bzw. nicht)
+  | { t: 'secctx'; pod: string; ns?: string; container?: string; uid?: number; hasCap?: string; noCap?: string; priv?: boolean; ro?: boolean; nonRoot?: boolean; ape?: boolean }
+  | { t: 'regsecret'; name: string; ns?: string; server?: string; user?: string }
+  | { t: 'nslabel'; ns: string; key: string; value: string }
+  | { t: 'podup'; name: string; ns?: string; absent?: boolean }
   | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
   | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; valid?: boolean; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
   | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
@@ -182,6 +188,8 @@ export interface LabSeed {
   ops?: { version?: string; avail?: string[]; held?: boolean; etcd?: boolean; nodes?: Record<string, { kubelet?: string; kubeadm?: string }> }
   /** Sektor 12: Zertifikats-Szenarien (Gültigkeit in Tagen je Zertifikat, falsche CA, fehlendes SAN, defekter Signer) */
   pki?: { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
+  /** Sektor 14: private Registries, externe Hosts, Netzwerk-Plugin (`flannel` erzwingt NetworkPolicies nicht), Standardbenutzer von Images */
+  wsec?: { cni?: 'calico' | 'flannel'; registries?: { host: string; user: string; pass: string }[]; externals?: { name?: string; ip: string; ports: number[] }[]; imageUsers?: Record<string, number> }
   pdbs?: { name: string; ns?: string; selector: Record<string, string>; minAvailable?: string | number; maxUnavailable?: string | number }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
   noScheduler?: boolean

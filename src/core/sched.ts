@@ -85,6 +85,8 @@ export interface CSpec { name: string; image: string; command?: string[]; args?:
   ports: { name?: string; port: number }[]; live?: ProbeSpec; ready?: ProbeSpec; startup?: ProbeSpec
   /** initContainer mit `restartPolicy: Always` (natives Sidecar) */ sidecar?: boolean }
 export interface PodSpec {
+  /** Ursprüngliches Pod-Spec (YAML) – für securityContext, imagePullSecrets, Ports (Sektor 14) */
+  raw?: Record<string, unknown>
   nodeName?: string
   /** Pod nutzt die Container-Laufzeit mit Zeitverlauf (mehrere Container, initContainers oder Probes) */
   rich?: boolean; cs?: CSpec[]; ics?: CSpec[]; vols?: string[]; /** Pod nutzt ein emptyDir-Volume (drain verlangt --delete-emptydir-data) */ emptyDir?: boolean
@@ -177,6 +179,7 @@ export function cspecOf(c: YMap, vols: YMap[]): CSpec {
 /** Extrahiert die scheduling-relevanten Felder aus einer Pod-Spezifikation (`spec` eines Pods bzw. `spec.template.spec`). */
 export function specFromYaml(spec: YMap): PodSpec {
   const out: PodSpec = {}
+  { const raw = JSON.parse(JSON.stringify(spec)) as Record<string, unknown>; for (const k of ['containers', 'initContainers']) if (Array.isArray(raw[k])) raw[k] = (raw[k] as Record<string, unknown>[]).map(c => { const { image: _i, ...r } = c; void _i; return r }); out.raw = raw }  // ohne Images: Image-Updates sind keine Spec-Änderung
   const nn = str(spec.nodeName); if (nn) out.nodeName = nn
   const sn = str(spec.schedulerName); if (sn) out.schedulerName = sn
   const pc = str(spec.priorityClassName); if (pc) out.priorityClassName = pc
