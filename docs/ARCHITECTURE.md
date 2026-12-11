@@ -96,3 +96,11 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Diagramme** (`sims/Ops.tsx`, jeweils echter Simulator über `replay`): `drain-sim`, `skew-matrix`, `upgrade-flow`, `etcd-backup`.
 - **Vereinfachungen** (in den Missionen benannt): verdrängte Pods werden gelöscht, kubeadm-Meldungen sind sinngemäß, nur ein etcd-Mitglied.
 - Tests: `simops.test.ts`, `opsdiagram.test.ts`, `diagnose.test.ts` (Label passt zur eigenen Regex).
+
+## Sektor 11: Identität & TLS I (`core/pki.ts`, `core/auth.ts`)
+- **`pki.ts`**: simulierte PKI. PEM-Dateien (echte Header, Metadaten als Base64-JSON: Schlüssel, öffentlicher Schlüssel, CSR, Zertifikat), Simulationsuhr (`nowMs`), pro Node ein virtuelles Zertifikatsdateisystem (kubeadm-Layout unter `/etc/kubernetes/pki` inkl. etcd-CA, front-proxy, sa.key/sa.pub; kubelet-Dateien). `openssl`: `genrsa`, `rsa`, `req -new|-x509`, `x509 -req` (mit `-extfile`/`-copy_extensions`, CA-Schlüsselprüfung, `.srl`), `x509 -text|-subject|-issuer|-dates|-ext|-checkend`, `verify` (Fehler 18/20/9/10/62/24, `-verify_hostname`).
+- **`auth.ts`**: kube-apiserver-Static-Pod-Manifest (`apiManifest`), Auswertung (unbekannte Flags wie `--basic-auth-file`, nicht eingehängte Dateien, <3 CSV-Spalten, Zertifikat/Schlüssel-Mismatch), Neustartmodell (30 s `starting`, Absturz → `crictl ps -a`/`crictl logs`, konstante Container-ID), Token-Datei (nur beim Start gelesen, Go-CSV ohne Trimmen), `curl` gegen den API-Server (TLS-Prüfung mit `-k`/`--cacert`/SAN, Client-Zertifikate gegen `--client-ca-file`, Bearer-Token, 401/403/200), `kubectl --token`, RBAC-Kern (`can`, Role/RoleBinding/ClusterRole/-Binding, Anwendung per `apply`; in Sektor 13 ausgebaut).
+- **Neue Ziele** (`LabGoal`): `apiup`, `tok`, `flag`, `can`, `pki`. Mehrdokument-YAML (`---`) in `kubectl apply -f`.
+- **Diagramme** (`sims/Security.tsx`, jeweils echter Simulator über `replay`): `auth-pipeline`, `pki-chain`, `tls-matrix`.
+- **Vereinfachungen** (in den Missionen benannt): Kryptografie nur als Metadaten, `openssl verify` mit CN-Fallback (Go/Browser nicht), kubelet-Serverzertifikat nicht gegen eine CA geprüft, Neustart pauschal 30 s.
+- Tests: `simsec.test.ts` (21), `secdiagram.test.ts` (3).

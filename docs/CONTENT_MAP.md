@@ -108,10 +108,10 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [6.1](https://smcgown.com/blog/kubernetes/6-1-security-primitives/) | Sicherheits-Primitive | Grundlagen | ●●○○○ | Wer darf was? Authentifizierung vs. Autorisierung | AuthN, AuthZ | 1.4 |
-| ⬜ | [6.2](https://smcgown.com/blog/kubernetes/6-2-authentication/) | Authentication | Fortgeschritten | ●●●○○ | Mechanismen: statische Dateien, Zertifikate, Tokens | Auth-Mechanismen | 6.1 |
-| ⬜ | [6.3](https://smcgown.com/blog/kubernetes/6-3-tls-certification-creation/) | TLS & PKI-Grundlagen | Fortgeschritten | ●●●○○ | Asymmetrische Verschlüsselung, Zertifikate, CAs | Schlüsselpaar, Zertifikat, CA | 6.1 |
-| ⬜ | [6.4](https://smcgown.com/blog/kubernetes/6-4-tls-in-k8s/) | TLS in Kubernetes | Fortgeschritten | ●●●○○ | Server- und Client-Zertifikate der Komponenten | Server-/Client-Certs | 6.3 |
+| ✅ | [6.1](https://smcgown.com/blog/kubernetes/6-1-security-primitives/) | Sicherheits-Primitive | Grundlagen | ●●○○○ | Wer darf was? Authentifizierung vs. Autorisierung | AuthN, AuthZ | 1.4 |
+| ✅ | [6.2](https://smcgown.com/blog/kubernetes/6-2-authentication/) | Authentication | Fortgeschritten | ●●●○○ | Mechanismen: statische Dateien, Zertifikate, Tokens | Auth-Mechanismen | 6.1 |
+| ✅ | [6.3](https://smcgown.com/blog/kubernetes/6-3-tls-certification-creation/) | TLS & PKI-Grundlagen | Fortgeschritten | ●●●○○ | Asymmetrische Verschlüsselung, Zertifikate, CAs | Schlüsselpaar, Zertifikat, CA | 6.1 |
+| ✅ | [6.4](https://smcgown.com/blog/kubernetes/6-4-tls-in-k8s/) | TLS in Kubernetes | Fortgeschritten | ●●●○○ | Server- und Client-Zertifikate der Komponenten | Server-/Client-Certs | 6.3 |
 
 ## Sektor 12 · Identität & TLS II – Zertifikate erstellen, Certificates API, kubeconfig
 

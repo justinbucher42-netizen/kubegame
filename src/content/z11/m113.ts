@@ -1,0 +1,185 @@
+import type { Mission } from '../../core/types'
+
+const NODES = [{ name: 'controlplane', role: 'control-plane' as const }, { name: 'node01' }]
+
+export const m113: Mission = {
+  id: 'm-11-3', zoneId: 'z11', order: 3, title: 'TLS und PKI: Vertrauen aus Mathematik', sourceId: '6.3', difficulty: 3, minutes: 50,
+  alert: 'ZERTIFIKATS-TRESOR · Ein Angreifer präsentiert dem Client ein Zertifikat, das er sich selbst ausgestellt hat – und es sieht echt aus. Du lernst, warum es trotzdem durchfällt.',
+  briefing: 'Alle Komponenten sprechen TLS. Dahinter steckt **asymmetrische Verschlüsselung** (Schlüsselpaar), **Zertifikate** (Name + öffentlicher Schlüssel, von einer CA unterschrieben) und eine **Zertifizierungsstelle**, der alle vertrauen. Du erzeugst Schlüssel und Anfragen, baust eine eigene CA, signierst ein Serverzertifikat, lässt ein selbst ausgestelltes Zertifikat durchfallen und lernst, warum der **Hostname im SAN** stehen muss.',
+  concepts: [
+    { id: 'pki.sym', title: 'Symmetrisch vs. asymmetrisch', skill: 'security', summary: '**Symmetrisch**: ein gemeinsamer Schlüssel verschlüsselt und entschlüsselt – schnell, aber der Schlüssel muss sicher zum Partner (Austauschproblem). **Asymmetrisch**: Schlüsselpaar aus **privatem** (geheim) und **öffentlichem** Schlüssel (frei verteilbar). In TLS sichert asymmetrische Kryptografie den **Aufbau**, danach verschlüsselt ein **symmetrischer Sitzungsschlüssel** die Daten.' },
+    { id: 'pki.keys', title: 'Schlüsselpaar, CSR und Signatur', skill: 'security', summary: '`openssl genrsa -out x.key 2048` erzeugt den privaten Schlüssel (**mindestens 2048 Bit**, die Quelle zeigt 1024 – veraltet). `openssl req -new -key x.key -out x.csr -subj "/CN=…"` erzeugt die **Signieranfrage (CSR)**. Mit dem **privaten** Schlüssel *signiert* man, mit dem **öffentlichen** prüft man.' },
+    { id: 'pki.cert', title: 'Zertifikat und SAN', skill: 'security', summary: 'Ein Zertifikat bindet **Namen (Subject)** an einen **öffentlichen Schlüssel** und trägt die **Unterschrift des Ausstellers (Issuer)**, Gültigkeit und Verwendung. Namen, die der Client prüft, stehen im **SAN** (`subjectAltName`, DNS/IP). Ein Zertifikat nur mit `CN` genügt modernen Clients (u. a. Go/kubectl) nicht mehr.' },
+    { id: 'pki.ca', title: 'Zertifizierungsstelle und Vertrauenskette', skill: 'security', summary: 'Eine **CA** signiert Zertifikate. Clients vertrauen einer Liste von **Root-CA-Zertifikaten**; ein Zertifikat ist gültig, wenn seine Signatur zur CA passt, der Name stimmt (SAN) und der Zeitraum gilt. Ein **selbstsigniertes** Zertifikat wird nur akzeptiert, wenn man es **ausdrücklich** als Vertrauensanker einträgt. Interne Cluster betreiben eine **private CA**.' },
+    { id: 'pki.mtls', title: 'Server- und Client-Zertifikate (mTLS)', skill: 'security', summary: 'Ein **Serverzertifikat** beweist dem Client die Identität des Servers. Verlangt der Server auch ein **Client-Zertifikat**, spricht man von **gegenseitigem TLS (mTLS)**. Kubernetes nutzt das überall: Der API-Server prüft Clients mit `--client-ca-file`; Clients prüfen den Server mit der Cluster-CA.' },
+  ],
+  theory: [
+    {
+      title: 'Das Schlüsselaustauschproblem', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Du loggst dich bei deiner Bank ein. Ohne Verschlüsselung läse jeder im WLAN Benutzername und Passwort mit. **Symmetrisch** zu verschlüsseln hilft nur, wenn beide **denselben Schlüssel** haben – und der muss ja irgendwie zum Server, also wieder mitlesbar.' },
+        { t: 'text', md: '**Asymmetrisch** löst das: Der Server besitzt ein **Schlüsselpaar**. Den **öffentlichen** Schlüssel gibt er jedem. Was damit verschlüsselt wurde, kann nur der **private** Schlüssel öffnen, der den Server nie verlässt.' },
+        { t: 'steps', title: 'Vereinfachter TLS-Aufbau', steps: [
+          { title: '1 · Hello', md: 'Der Client verbindet sich per HTTPS; der Server schickt sein **Zertifikat** (enthält seinen öffentlichen Schlüssel).' },
+          { title: '2 · Prüfen', md: 'Der Client prüft das Zertifikat: **Signatur einer vertrauten CA?** **Name passt?** **Zeitraum gültig?**' },
+          { title: '3 · Sitzungsschlüssel', md: 'Client und Server einigen sich auf einen **symmetrischen Sitzungsschlüssel**. (TLS 1.2 klassisch: Client verschlüsselt ihn mit dem öffentlichen Schlüssel des Servers. **TLS 1.3**: Ephemeral-Diffie-Hellman, der Schlüssel wird nie übertragen.)' },
+          { title: '4 · Daten', md: 'Alle weiteren Daten werden symmetrisch verschlüsselt – schnell und vertraulich.' },
+        ] },
+        { t: 'callout', kind: 'source', title: 'Präzisierungen zur Quelle', md: '(1) Die Quelle sagt, der Hacker ersetze den Schlüssel des Benutzers – gemeint ist der **Sitzungsschlüssel**; das Beispiel mischt Rollen („privater Schlüssel des Benutzers“). (2) Der beschriebene Ablauf mit „mit dem öffentlichen Schlüssel verschlüsselter Sitzungsschlüssel“ entspricht **TLS 1.2**; TLS 1.3 nutzt Diffie-Hellman. (3) „Mit dem privaten Schlüssel verschlüsseln“ meint in der Praxis **signieren**: Die Signatur prüft jeder mit dem öffentlichen Schlüssel. (4) 1024-Bit-RSA ist veraltet – **mindestens 2048 Bit**. (5) Auf der Quellseite genannte CAs (Symantec, Comodo) sind überholt: Symantecs CA-Geschäft ging an DigiCert (Misstrauen durch Browser), Comodo CA heißt Sectigo; **Let’s Encrypt** fehlt in der Liste. Öffentliche Zertifikate gelten heute höchstens ca. 398 Tage.' },
+      ],
+    },
+    {
+      title: 'Schlüssel, CSR, Zertifikat', level: 'advanced',
+      blocks: [
+        { t: 'code', lang: 'bash', code: '# 1. privaten Schlüssel erzeugen (≥ 2048 Bit)\nopenssl genrsa -out bank.key 2048\n# 2. öffentlichen Schlüssel ableiten\nopenssl rsa -in bank.key -pubout > bank-pub.pem\n# 3. Signieranfrage (CSR) mit dem Namen\nopenssl req -new -key bank.key -out bank.csr -subj "/C=US/O=MyBank/CN=mybank.example.com"\n# 4. CSR ansehen\nopenssl req -in bank.csr -noout -subject' },
+        { t: 'text', md: 'Die **CSR** enthält Name und öffentlichen Schlüssel, aber **kein Geheimnis** – nur die CSR geht zur CA, der private Schlüssel bleibt beim Besitzer. Die CA prüft, ob du über den Namen verfügst, und gibt ein **Zertifikat** zurück.' },
+        { t: 'diagram', id: 'pki-chain', caption: 'Wähle ein Serverzertifikat – der Simulator erzeugt es wirklich und lässt `openssl verify` und `curl` darüber entscheiden.' },
+        { t: 'callout', kind: 'pitfall', title: 'Nur CN reicht nicht', md: 'Früher stand der Hostname im `CN`. Moderne Clients – auch `curl` und Go (und damit `kubectl`) – prüfen **nur noch das SAN**. Ein Zertifikat ohne SAN führt bei Go-Clients zu *„certificate relies on legacy Common Name field, use SANs instead“*; `curl` meldet bei falschem Namen *„no alternative certificate subject name matches“*. (`openssl verify` fällt selbst noch auf den CN zurück – ein „OK“ dort beweist nichts für Go.) `openssl x509 -req` übernimmt SANs nicht automatisch aus der CSR: Entweder `-extfile` mit `subjectAltName=…` oder `-copy_extensions copy` angeben.' },
+      ],
+    },
+    {
+      title: 'Eine eigene CA bauen', level: 'advanced',
+      blocks: [
+        { t: 'code', lang: 'bash', code: '# CA: eigenes Schlüsselpaar + selbstsigniertes Zertifikat\nopenssl genrsa -out ca.key 2048\nopenssl req -x509 -new -nodes -key ca.key -days 365 -out ca.crt -subj "/CN=MEINE-CA"\n\n# Server: Schlüssel + CSR, danach von der CA signieren lassen\nopenssl genrsa -out web.key 2048\nopenssl req -new -key web.key -out web.csr -subj "/CN=web.example.com"\necho "subjectAltName=DNS:web.example.com" > ext.cnf\nopenssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web.crt -days 90 -extfile ext.cnf\n\n# prüfen\nopenssl verify -CAfile ca.crt web.crt            # web.crt: OK\nopenssl x509 -in web.crt -noout -issuer -subject # issuer=CN = MEINE-CA' },
+        { t: 'compare', head: ['Prüfung', 'Wer prüft?', 'Fehlermeldung (Beispiel)'], rows: [
+          ['Signatur einer vertrauten CA', 'Client mit CA-Zertifikat', '`error 20 … unable to get local issuer certificate`'],
+          ['Selbstsigniert, nicht vertraut', 'Client', '`error 18 … self-signed certificate`'],
+          ['Name im SAN', 'Client', '`Hostname mismatch` / `no alternative certificate subject name matches`'],
+          ['Gültigkeitszeitraum', 'Client', '`error 10 … certificate has expired`'],
+        ] },
+        { t: 'callout', kind: 'why', title: 'Warum der Angreifer scheitert', md: 'Der Hacker kann **sein eigenes** Zertifikat mit dem Namen deiner Bank erzeugen. Aber das Zertifikat ist von **ihm** signiert, nicht von einer CA, der dein Client vertraut – die Prüfung der Signatur schlägt fehl. Vertrauen kommt nicht aus dem Inhalt des Zertifikats, sondern aus der **Kette bis zum Vertrauensanker**.' },
+        { t: 'callout', kind: 'best', title: 'In Kubernetes', md: 'Kubernetes betreibt eine **private CA** pro Cluster (kubeadm: `/etc/kubernetes/pki/ca.crt`, Schlüssel `ca.key`). Der **CA-Schlüssel** ist das wertvollste Geheimnis des Clusters: Wer ihn hat, kann beliebige Identitäten ausstellen – auch `system:masters`.' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm113-c1', kind: 'classify', concepts: ['pki.sym', 'pki.keys'],
+      prompt: 'Ordne die Aussagen dem richtigen Verfahren zu.',
+      categories: ['Symmetrisch', 'Asymmetrisch'],
+      items: [
+        { text: 'Ein gemeinsamer Schlüssel für beide Seiten', cat: 0, why: 'Typisch symmetrisch.' },
+        { text: 'Öffentlicher und privater Schlüssel', cat: 1, why: 'Schlüsselpaar = asymmetrisch.' },
+        { text: 'Austauschproblem: wie gelangt der Schlüssel sicher zum Partner?', cat: 0, why: 'Das gemeinsame Geheimnis muss erst übertragen werden.' },
+        { text: 'Schnell – verschlüsselt die Nutzdaten der TLS-Sitzung', cat: 0, why: 'Daten werden symmetrisch verschlüsselt.' },
+        { text: 'Der Server gibt einen Schlüssel an alle weiter', cat: 1, why: 'Der öffentliche Schlüssel darf jeder kennen.' },
+        { text: 'Signaturen werden mit dem öffentlichen Schlüssel geprüft', cat: 1, why: 'Signieren mit dem privaten, prüfen mit dem öffentlichen.' },
+      ],
+      hint: 'Bei „ein Schlüssel“ denke an symmetrisch.',
+      explain: 'TLS kombiniert beides: asymmetrisch für Identität und Schlüsselaufbau, symmetrisch für die Daten.',
+    },
+    {
+      id: 'm113-c2', kind: 'lab', concepts: ['pki.keys', 'pki.cert'],
+      prompt: '**Schlüssel und Signieranfrage.** Erzeuge den privaten Schlüssel `bank.key` (2048 Bit), leite den öffentlichen Schlüssel nach `bank-pub.pem` ab und erstelle `bank.csr` für `mybank.example.com`. Zeige den Namen der CSR an.',
+      seed: { nodes: NODES, deployments: [{ name: 'web', image: 'nginx', replicas: 1 }] },
+      goals: [
+        { text: 'privater Schlüssel `bank.key` mit mindestens 2048 Bit', goal: { t: 'pki', path: 'bank.key', kind: 'key', bitsMin: 2048 } },
+        { text: 'öffentlicher Schlüssel `bank-pub.pem` abgeleitet', goal: { t: 'file', path: 'bank-pub.pem', re: 'PUBLIC KEY' } },
+        { text: 'CSR für `mybank.example.com`', goal: { t: 'pki', path: 'bank.csr', kind: 'csr', cn: 'mybank.example.com' } },
+        { text: 'Du hast die CSR angesehen', goal: { t: 'ran', re: '^openssl req -in bank\\.csr' } },
+      ],
+      solution: ['openssl genrsa -out bank.key 2048', 'openssl rsa -in bank.key -pubout > bank-pub.pem', 'openssl req -new -key bank.key -out bank.csr -subj "/C=US/O=MyBank/CN=mybank.example.com"', 'openssl req -in bank.csr -noout -subject'],
+      hint: 'genrsa → rsa -pubout → req -new -subj → req -in -noout -subject.',
+      explain: 'Der private Schlüssel entsteht zuerst und bleibt geheim. Aus ihm folgen öffentlicher Schlüssel und CSR; nur die CSR geht zur CA.',
+    },
+    {
+      id: 'm113-c3', kind: 'lab', concepts: ['pki.ca', 'pki.cert'],
+      prompt: '**Eigene CA, echtes und gefälschtes Zertifikat.** (1) Baue die CA: `ca.key`, selbstsigniertes `ca.crt` (CN `MEINE-CA`, `-x509 -new -nodes`). (2) Erzeuge `web.key` und `web.csr` (CN `web.example.com`) und lass die CA daraus `web.crt` signieren (`-CAcreateserial`). (3) Der Hacker stellt sich mit eigenem Schlüssel `fake.crt` mit demselben CN selbst aus (`req -x509`) – prüfe beide mit `openssl verify -CAfile ca.crt`. Das echte muss `OK` sein, das gefälschte durchfallen.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: 'CA-Zertifikat `ca.crt` (selbstsigniert, CA)', goal: { t: 'pki', path: 'ca.crt', kind: 'cert', cn: 'MEINE-CA', self: true, ca: true } },
+        { text: '`web.crt` ist von `MEINE-CA` ausgestellt und verifiziert gegen `ca.crt`', goal: { t: 'pki', path: 'web.crt', kind: 'cert', issuerCn: 'MEINE-CA', verifies: 'ca.crt', self: false } },
+        { text: 'Du hast die Fälschung geprüft', goal: { t: 'ran', re: '^openssl verify -CAfile ca\\.crt fake\\.crt' } },
+      ],
+      solution: ['openssl genrsa -out ca.key 2048', 'openssl req -x509 -new -nodes -key ca.key -days 365 -out ca.crt -subj "/CN=MEINE-CA"', 'openssl genrsa -out web.key 2048', 'openssl req -new -key web.key -out web.csr -subj "/CN=web.example.com"', 'openssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web.crt -days 90', 'openssl genrsa -out evil.key 2048', 'openssl req -x509 -new -nodes -key evil.key -days 365 -out fake.crt -subj "/CN=web.example.com"', 'openssl verify -CAfile ca.crt web.crt', 'openssl verify -CAfile ca.crt fake.crt'],
+      hint: 'Das Fake-Zertifikat erzeugst du mit `req -x509` und einem eigenen Schlüssel – es trägt denselben CN, aber nicht die Unterschrift der CA.',
+      explain: 'Das Zertifikat der CA ist selbstsigniert – aber *ihr* Zertifikat vertraut der Client explizit. `web.crt` trägt ihre Unterschrift und verifiziert. `fake.crt` ist von einem fremden Schlüssel selbst signiert: `error 18 … self-signed certificate` bzw. `error 20`.',
+    },
+    {
+      id: 'm113-c4', kind: 'lab', concepts: ['pki.cert', 'pki.mtls'],
+      prompt: '**Der Hostname im SAN.** Baue erneut eine CA (`ca.key`, `ca.crt`, CN `MEINE-CA`) und stelle `web.crt` (CN `web.example.com`) **ohne** SAN aus. Prüfe sie mit `openssl verify -CAfile ca.crt -verify_hostname web.example.com web.crt` (OpenSSL fällt noch auf den CN zurück und meldet OK – Go-Clients wie kubectl nicht) und zeige mit `openssl x509 -in web.crt -noout -ext subjectAltName`, dass **kein SAN** vorhanden ist. Stelle ein neues Zertifikat `web2.crt` aus, das den Namen im SAN trägt (`-extfile`), und prüfe es.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: 'Du hast das fehlende SAN in `web.crt` festgestellt', goal: { t: 'ran', re: '^openssl x509 -in web\\.crt .*-ext subjectAltName' } },
+        { text: '`web2.crt` enthält das SAN `DNS:web.example.com`, ausgestellt von der CA', goal: { t: 'pki', path: 'web2.crt', kind: 'cert', issuerCn: 'MEINE-CA', san: ['DNS:web.example.com'], verifies: 'ca.crt' } },
+      ],
+      solution: ['openssl genrsa -out ca.key 2048', 'openssl req -x509 -new -nodes -key ca.key -days 365 -out ca.crt -subj "/CN=MEINE-CA"', 'openssl genrsa -out web.key 2048', 'openssl req -new -key web.key -out web.csr -subj "/CN=web.example.com"', 'openssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web.crt -days 90', 'openssl x509 -in web.crt -noout -ext subjectAltName', 'echo "subjectAltName=DNS:web.example.com" > ext.cnf', 'openssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web2.crt -days 90 -extfile ext.cnf', 'openssl verify -CAfile ca.crt -verify_hostname web.example.com web2.crt'],
+      hint: 'Erst CA und das SAN-lose Zertifikat (ohne `-extfile`); dann die SAN-Datei mit `echo … > ext.cnf` und `-extfile`.',
+      explain: 'Ohne `-extfile`/`-copy_extensions` wird ein Zertifikat ohne SAN ausgestellt. OpenSSL fällt dann noch auf den CN zurück, moderne Clients (Go, damit kubectl; Browser) tun das nicht. Mit `subjectAltName=DNS:…` ist der Name ausdrücklich zugesichert.',
+    },
+    {
+      id: 'm113-c5', kind: 'fill', concepts: ['pki.ca', 'pki.keys'],
+      prompt: 'Wer benutzt welchen Schlüssel?',
+      template: 'Die CA signiert mit ihrem {0} Schlüssel.\nDer Client prüft die Signatur mit dem {1} Schlüssel der CA (im {2}).\nDie {3} enthält den Namen und den öffentlichen Schlüssel – aber kein Geheimnis.',
+      blanks: [
+        { options: ['privaten', 'öffentlichen', 'symmetrischen'], correct: 0, why: 'Signiert wird mit dem privaten Schlüssel.' },
+        { options: ['öffentlichen', 'privaten', 'symmetrischen'], correct: 0, why: 'Der öffentliche Schlüssel genügt zum Prüfen.' },
+        { options: ['CA-Zertifikat', 'Server-Schlüssel', 'Token'], correct: 0, why: 'Der öffentliche Schlüssel der CA steckt in ihrem Zertifikat.' },
+        { options: ['CSR', 'Sitzungsschlüssel', 'CRL'], correct: 0, why: 'Die CSR ist die Signieranfrage.' },
+      ],
+      hint: 'Signieren: privat; prüfen: öffentlich.',
+      explain: 'Der private Schlüssel verlässt nie den Besitzer; vertraut wird dem Zertifikat der CA.',
+    },
+    {
+      id: 'm113-c6', kind: 'terminal', concepts: ['pki.cert'],
+      prompt: 'Zeige in `web.crt` nur Aussteller und Gültigkeit an (Ausgabe ohne Zertifikatsdump).',
+      accept: ['^openssl x509 -in web\\.crt (-noout )?(-issuer -dates|-dates -issuer)( -noout)?$'],
+      example: 'openssl x509 -in web.crt -noout -issuer -dates',
+      output: 'issuer=CN = MEINE-CA\nnotBefore=Jun  1 09:00:00 2026 GMT\nnotAfter=Aug 30 09:00:00 2026 GMT',
+      near: [{ re: '^openssl x509 .*-text', msg: '`-text` zeigt alles; hier genügen `-issuer` und `-dates` mit `-noout`.' }],
+      hint: '`openssl x509 -in DATEI -noout -issuer -dates`',
+      explain: '`-noout` unterdrückt die PEM-Ausgabe; `-issuer`, `-subject`, `-dates` zeigen einzelne Felder.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm113-q1', kind: 'diagnose', concepts: ['pki.cert', 'pki.ca', 'pki.mtls'],
+      prompt: 'Ein Client meldet „SSL certificate problem“. Welche Ursache hat es?',
+      scenario: 'Der interne Dienst `https://svc.corp:8443` nutzt ein Zertifikat der Firmen-CA. Der Client ist ein neuer Server.',
+      needClues: 2,
+      commands: [
+        { label: 'curl https://svc.corp:8443', re: '^curl https://svc\\.corp:8443$', out: 'curl: (60) SSL certificate problem: unable to get local issuer certificate', clue: true },
+        { label: 'curl --cacert corp-ca.crt https://svc.corp:8443', re: '^curl --cacert corp-ca\\.crt https://svc\\.corp:8443$', out: '{"status":"ok"}', clue: true },
+        { label: 'ping svc.corp', re: '^ping svc\\.corp$', out: '64 bytes from 10.0.3.7: icmp_seq=1 ttl=64 time=0.4 ms' },
+      ],
+      question: 'Was ist das Problem?',
+      options: [
+        { text: 'Der Client kennt die Firmen-CA nicht; er muss deren Zertifikat als Vertrauensanker bekommen (`--cacert` oder System-Truststore).', why: '' },
+        { text: 'Der Dienst ist nicht erreichbar.', why: 'Ping und die zweite Anfrage zeigen: erreichbar.' },
+        { text: 'Das Serverzertifikat ist abgelaufen.', why: 'Das wäre „certificate has expired“; mit der CA geht es.' },
+        { text: 'Der private Schlüssel des Servers fehlt.', why: 'Dann ließe sich TLS überhaupt nicht aufbauen.' },
+      ],
+      correct: 0,
+      hint: 'Was ändert sich, wenn `--cacert` dabei ist?',
+      explain: 'Fehlendes Vertrauen in den Aussteller – nicht in den Server. `-k` würde den Fehler verdecken und die Absicherung aufheben.',
+    },
+    {
+      id: 'm113-q2', kind: 'order', concepts: ['pki.mtls', 'pki.sym'],
+      prompt: 'Ordne den vereinfachten TLS-Aufbau (TLS 1.2).',
+      items: ['Client verbindet sich, Server schickt sein Zertifikat', 'Client prüft Signatur der CA, Name und Gültigkeit', 'Client erzeugt Sitzungsschlüssel und sichert ihn mit dem öffentlichen Schlüssel des Servers', 'Server entschlüsselt ihn mit seinem privaten Schlüssel', 'Beide verschlüsseln die Daten symmetrisch'],
+      hint: 'Erst prüfen, dann Schlüssel vereinbaren, dann Daten.',
+      explain: 'Der Server beweist durch Besitz des privaten Schlüssels seine Identität. Die Nutzdaten laufen symmetrisch.',
+    },
+    {
+      id: 'm113-q3', kind: 'multi', concepts: ['pki.ca', 'pki.cert', 'pki.keys'],
+      prompt: 'Welche Aussagen sind richtig?',
+      options: [
+        { text: 'Ein selbstsigniertes Zertifikat ist gültig, wenn der Client es ausdrücklich als Vertrauensanker einträgt.', correct: true, why: 'Genau so funktioniert eine CA: ihr Zertifikat ist selbstsigniert und vertraut.' },
+        { text: 'Die CSR muss den privaten Schlüssel enthalten, damit die CA signieren kann.', correct: false, why: 'Nie: Die CSR enthält nur Name und öffentlichen Schlüssel.' },
+        { text: 'Der CN allein genügt modernen Clients zur Namensprüfung.', correct: false, why: 'Geprüft wird das SAN.' },
+        { text: '1024-Bit-RSA-Schlüssel gelten als veraltet; mindestens 2048 Bit.', correct: true, why: 'Die Quelle zeigt 1024; heute gilt ≥ 2048.' },
+        { text: 'Wer den CA-Schlüssel hat, kann beliebige Identitäten ausstellen.', correct: true, why: 'Deshalb ist `ca.key` das wertvollste Geheimnis.' },
+      ],
+      hint: 'Was in die CSR gehört, was nicht.',
+      explain: 'Vertrauen kommt aus der Kette. Namen stehen im SAN. Der CA-Schlüssel ist der Generalschlüssel.',
+    },
+  ],
+  reward: { xp: 440, credits: 140, item: 'CA-Siegel', lore: 'Du hast dem Tresor beigebracht, Siegel zu prüfen statt Aussehen: Wer nur behauptet, die Bank zu sein, bleibt draußen.' },
+  summary: [
+    '**Symmetrisch** = ein Schlüssel (schnell, Austauschproblem); **asymmetrisch** = Schlüsselpaar. TLS nutzt beides: asymmetrisch zum Aufbau, symmetrisch für die Daten.',
+    'Ablauf: `genrsa` (≥ 2048) → `req -new` (CSR) → CA signiert (`x509 -req … -CAcreateserial`) → `verify`. Die **CSR enthält kein Geheimnis**.',
+    'Ein Zertifikat trägt **Subject, öffentlichen Schlüssel, Issuer, Gültigkeit, SAN** und die **Unterschrift der CA**. Clients prüfen Kette, **SAN** und Zeitraum.',
+    'Ein **selbst ausgestelltes** Zertifikat besteht die Prüfung nur, wenn es als Vertrauensanker eingetragen ist – darum scheitert der Angreifer.',
+    'Quellkorrekturen: 1024 → 2048 Bit; „mit privatem Schlüssel verschlüsseln“ = signieren; TLS-1.2-Vereinfachung; CN-only → SAN nötig; CA-Liste veraltet (Symantec/DigiCert, Sectigo, Let’s Encrypt); öffentliche Zertifikate ≤ 398 Tage.',
+  ],
+}

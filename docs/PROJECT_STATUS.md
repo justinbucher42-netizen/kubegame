@@ -15,12 +15,13 @@ Letzte Aktualisierung: laufend (siehe Git-Log). Branch: `claude/nifty-dirac-1t06
 | 08 | Konfiguration (Befehle/Args/Env, ConfigMaps, Secrets, Encryption at Rest) | ✅ 3 Missionen + Boss TRESORWÄCHTER K-8 (6 Stufen); Simulator `core/config.ts`; E2E `zone.mjs 8` grün, Regression `zone.mjs 7` grün, Diagramme `cmd-args`, `cfg-inject`, `enc-order` visuell geprüft (Desktop + Mobil) |
 | 09 | Pod-Muster (Multi-Container, InitContainers, Probes/restartPolicy) | ✅ 3 Missionen + Boss SYMBIONT SIGMA (5 Stufen); Simulator `core/pods.ts` (Container-Laufzeit, Probes, Init) + Mini-Shell-Erweiterungen in `config.ts`; Diagramme `sims/Pods.tsx`; E2E `zone.mjs 9` und `--full` (Sektoren 1–9, 510 s) grün, `review.mjs` grün, Visual-Check Desktop/Mobil (`e2e/visual9.mjs`) |
 | 10 | Cluster-Wartung (Node-Wartung/PDB, Version-Skew, kubeadm-Upgrade, etcdctl, Backup & Restore) | ✅ 5 Missionen + Boss WARTUNGSMEISTER OMEGA (5 Phasen: Lab, Diagnose, Lab, Reihenfolge, Multi); Simulator `core/ops.ts` (Node-Zustand/Ausfall/Eviction, cordon/drain/PDB, apt/kubeadm/kubelet, etcd-Snapshot/Restore) + 160+ Unit-Tests; Diagramme `sims/Ops.tsx` (echter Simulator); E2E `zone.mjs 10`, Regression `zone.mjs 9`/`8`, `review.mjs` grün, visuell geprüft (`e2e/visual10.mjs`, Desktop + Mobil) |
-| 11–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
+| 11 | Identität & TLS I (Sicherheits-Primitive, Authentifizierung, TLS/PKI, TLS in Kubernetes) | ✅ 4 Missionen + Boss TRESORWÄCHTER ARGUS (5 Phasen: Lab, YAML, Diagnose, Choice, Lab); Simulator `core/pki.ts` (openssl, Zertifikatsdateien, Uhr) + `core/auth.ts` (API-Server-Manifest/Neustart/Absturz, Token-Datei, RBAC-Kern, curl, crictl) + 24 Unit-Tests; Diagramme `sims/Security.tsx` (`auth-pipeline`, `pki-chain`, `tls-matrix`, echter Simulator); E2E `zone.mjs 11`, Regression `zone.mjs 10` grün, visuell geprüft (`e2e/visual11.mjs`, Desktop + Mobil) |
+| 12–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
 
 ## Vorgehen je Sektor
 Quellseiten lesen (Textauszüge: `scratchpad/txt`, ggf. neu von smcgown.com laden) → `src/content/zNN/` (Missionen `mNN.ts`, `boss.ts`, `index.ts`) → Eintrag in `src/content/index.ts` → ggf. Simulator-/Diagramm-Erweiterung → Vitest → E2E (`e2e/zoneN.mjs`) → Commit/Push → diese Datei aktualisieren.
 
 ## Nächster Schritt
-Sektor 11 (z11 Identität & TLS I, Quellen 6.1–6.4): Quellen lesen, `src/content/z11/` anlegen, registrieren, Simulator ggf. erweitern, testen mit `scripts/e2e-snap.sh e2e/zone.mjs 11` (Regression: `zone.mjs 10`).
+Sektor 12 (z12 Identität & TLS II, Quellen 6.5–6.8: Zertifikate erstellen/prüfen, Certificates API, kubeconfig): Quellen lesen, `src/content/z12/`, Simulator erweitern (kubeadm certs, CSR-Objekt, kubectl config), testen mit `scripts/e2e-snap.sh e2e/zone.mjs 12` (Regression `zone.mjs 11`). Danach Integrationsmeilenstein (`zone.mjs 12 --full`, `review.mjs`).
 E2E gegen Snapshot (Hot-Reload-sicher, nie zwei Läufe gleichzeitig auf einem Port): `scripts/e2e-snap.sh e2e/<skript>`.
 Integrationstest `--full` und `review.mjs` zuletzt nach Sektor 10 (zone/review) grün; nächster nach Sektor 12.
