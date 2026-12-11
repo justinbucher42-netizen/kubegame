@@ -28,3 +28,4 @@ Quellseiten lesen (Textauszüge: `scratchpad/txt`, ggf. neu von smcgown.com lade
 Sektor 15 laut `docs/CONTENT_MAP.md` (z15). Sektoren 15–18 sind noch versiegelt.
 E2E gegen Snapshot (Hot-Reload-sicher, nie zwei Läufe gleichzeitig auf einem Port): `scripts/e2e-snap.sh e2e/<skript>`.
 Integrationstest nach Sektor 12 grün: `zone.mjs 12 --full` (Sektoren 1–12 durchgespielt, Persistenz 53 Missionen, keine Konsolenfehler) und `review.mjs` (SRS, Export/Import/Reset). Dabei gefunden und behoben: Klassifizierungs-Texte in m-11-4 (`ca.crt` war Teilstring von `etcd/ca.crt`, flaky). Nächster Integrationstest nach Sektor 14.
+Integrationstest nach Sektor 14 grün: `zone.mjs 14 --full` (Sektoren 1–14 durchgespielt, 763 s, keine Konsolenfehler) und `review.mjs` (SRS, Export/Import/Reset). Dabei gefunden und behoben: Classify-Texte in m-13-4 (`roles` war Teilstring von `clusterroles`). Nächster Integrationstest nach Sektor 18 bzw. bei größeren Änderungen am Kern.
