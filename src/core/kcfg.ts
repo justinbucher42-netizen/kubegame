@@ -186,6 +186,7 @@ export function kubeconfigCmd(st: SimState, line: string, args: string[], rerun:
   if (clean[1] === 'config') return configCmd(st, clean[2] ?? '', clean.slice(3), path, h)
   if (clean[1] === 'version' && clean.includes('--client')) return null
   if (clean[1] === 'auth' || clean[1] === 'api-resources') return null
+  if (clean.some(t => t === '--token' || t.startsWith('--token='))) return null // --token überschreibt die Anmeldung der kubeconfig (secCmd)
   const kc = load(st, path)
   if (typeof kc === 'string') return { out: kc, err: true }
   if (!kc || !(ctxFlag ?? kc.current)) return { out: 'The connection to the server localhost:8080 was refused - did you specify the right host or port?', err: true }

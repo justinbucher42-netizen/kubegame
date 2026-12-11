@@ -11,6 +11,7 @@ import { initOps, lifecycle, etcdWatch, kubectlOps, hostOps, needsNode, opsGoal,
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { ensureSec } from './pki'
 import { kubeconfigCmd, kcGoal } from './kcfg'
+import { rbacCmd, rbacGoal, saApply, saSecretHook } from './rbac'
 import { certsCmd, kubectlCsr, csrApply } from './certs'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
 
@@ -529,7 +530,8 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   if (['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(kind)) { if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }; return rbacApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '') }
   if (kind === 'CertificateSigningRequest') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für CertificateSigningRequest werden im Labor nur apply/create unterstützt.', err: true }; return csrApply(st, cmd, doc, fname, { user: 'kubernetes-admin', groups: ['kubeadm:cluster-admins', 'system:authenticated'], kind: 'cert' }) }
   if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
-  if (kind === 'ConfigMap' || kind === 'Secret') return cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb)
+  if (kind === 'ServiceAccount') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für ServiceAccount werden im Labor nur apply/create unterstützt.', err: true }; return saApply(st, cmd, doc, name, ons, fname) }
+  if (kind === 'ConfigMap' || kind === 'Secret') { const r = cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb); if (kind === 'Secret' && !r.err) saSecretHook(st, doc, name, ons); return r }
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
   const exists = (has: boolean, plural: string, grp = '') => has && cmd === 'create' ? { out: `Error from server (AlreadyExists): error when creating "${fname}": ${plural}${grp} "${name}" already exists`, err: true } as Result : null
   if (kind === 'PriorityClass') {
@@ -890,7 +892,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -1537,6 +1539,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
       return (g.image === undefined || d.image === g.image) && (g.replicas === undefined || (d.replicas === g.replicas && running === g.replicas)) }
     case 'tok': case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
     case 'kc': case 'whoami': case 'tls': case 'csr': return kcGoal(st, g) ?? false
+    case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n

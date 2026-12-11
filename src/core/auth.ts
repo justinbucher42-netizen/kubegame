@@ -4,6 +4,7 @@ import type { SimState, Result } from './kubesim'
 import type { LabGoal } from './types'
 import type { Hooks } from './ops'
 import { parseYaml, asMap, asList, str } from './sched'
+import { discovery } from './apigroups'
 import { PKI_DIR, ensureSec, nodeFs, readFile, readPem, writeFile, openssl, verifyCert, hostMatches, dnOf, cnOf, dnStr, fromPem, nowMs, CLUSTER_IP, listDir, type CertObj, type SecState } from './pki'
 
 // ---------- Standard-Manifest (kubeadm, v1.30) ----------
@@ -30,9 +31,11 @@ export interface Rule { apiGroups: string[]; resources: string[]; verbs: string[
 export interface RRole { name: string; ns?: string; rules: Rule[]; created: number }
 export interface Subject { kind: string; name: string; ns?: string }
 export interface RBinding { name: string; ns?: string; subjects: Subject[]; roleRef: { kind: string; name: string }; created: number }
-export interface ApiCfg { servedPem?: string; tokenFile?: string; anonymous: boolean; authz: string[]; clientCa: string; tlsCert: string; tlsKey: string; port: number }
+export interface ApiCfg { abac?: string; servedPem?: string; tokenFile?: string; anonymous: boolean; authz: string[]; clientCa: string; tlsCert: string; tlsKey: string; port: number }
 export interface ApiRt { tokens?: string; man: string; cfg: ApiCfg; state: 'running' | 'starting' | 'crash'; upAt: number; err?: string; since: number; attempts: number }
-export interface AuthExt { mat?: boolean; api?: ApiRt; roles: RRole[]; bindings: RBinding[] }
+export interface SAcct { name: string; ns: string; created: number; automount?: boolean }
+export interface SaTok { ns: string; name: string; exp?: number; kind: 'request' | 'secret' }
+export interface AuthExt { mat?: boolean; api?: ApiRt; roles: RRole[]; bindings: RBinding[]; sas?: SAcct[]; stoks?: Record<string, SaTok> }
 type Sec = SecState & Partial<AuthExt>
 export const sec = (st: SimState): SecState & AuthExt => {
   const s = ensureSec(st) as Sec
@@ -47,6 +50,8 @@ const builtinRoles = (): RRole[] => [
   { name: 'view', rules: [{ apiGroups: ['', 'apps', 'batch'], resources: ['pods', 'pods/log', 'services', 'configmaps', 'deployments', 'replicasets', 'jobs', 'persistentvolumeclaims', 'namespaces', 'endpoints'], verbs: READ }], created: 0 },
 ]
 
+/** Alle ServiceAccounts: der automatisch angelegte `default` je Namespace plus die angelegten. */
+export const saList = (st: SimState): SAcct[] => { const s = sec(st); const ex = s.sas ?? []; const defs = st.namespaces.filter(n => !ex.some(x => x.ns === n && x.name === 'default')).map(n => ({ name: 'default', ns: n, created: 0 })); return [...defs, ...ex] }
 export const cpNode = (st: SimState) => st.nodes.find(n => n.role === 'control-plane') ?? st.nodes[0]
 
 // ---------- Manifest lesen und prüfen ----------
@@ -86,6 +91,7 @@ export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: stri
     const t = containerFile(st, f, v)
     if (t === undefined) return { err: `E0611 09:14:07.3 1 run.go:74] "command failed" err="--${n}: open ${v}: no such file or directory"\n(Hinweis: Im Container existiert nur, was per volumeMount eingehängt ist – prüfe Pfad, volumeMounts und hostPath.)` }
   }
+  if (modes.includes('ABAC') && !get('authorization-policy-file')) return { err: 'E0611 09:14:07.3 1 run.go:74] "command failed" err="authorization-mode ABAC\'s behavior is defined by --authorization-policy-file"' }
   const tf = get('token-auth-file')
   if (tf) { const lines = (containerFile(st, f, tf) ?? '').split('\n').filter(l => l.trim()); for (const [i, l] of lines.entries()) if (l.split(',').length < 3) return { err: `E0611 09:14:07.4 1 run.go:74] "command failed" err="token file '${tf}' must have at least 3 columns (token, user name, user uid), found ${l.split(',').length}"\n(Zeile ${i + 1}; Wortlaut sinngemäß)` } }
   const cert = readPem(st, '', undefined)
@@ -102,7 +108,7 @@ export function evaluate(st: SimState, text: string): { cfg?: ApiCfg; err?: stri
     const ecc = ecertP ? fromPem(containerFile(st, f, ecertP) ?? '') as CertObj | undefined : undefined
     if (ecc?.t === 'cert' && nowMs(st) > ecc.na) return { err: `W0611 09:14:08.1 1 logging.go:59] [core] grpc: addrConn.createTransport failed to connect to {Addr: "127.0.0.1:2379"}. Err: connection error: desc = "transport: authentication handshake failed: remote error: tls: expired certificate"\nF0611 09:14:18.2 1 instance.go:291] Error creating leases: error creating storage factory: context deadline exceeded` }
   }
-  return { tokens: tf ? containerFile(st, f, tf) : undefined, cfg: { servedPem: containerFile(st, f, get('tls-cert-file') ?? ''), tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
+  return { tokens: tf ? containerFile(st, f, tf) : undefined, cfg: { servedPem: containerFile(st, f, get('tls-cert-file') ?? ''), tokenFile: tf, anonymous: (get('anonymous-auth') ?? 'true') !== 'false', authz: modes, abac: modes.includes('ABAC') ? containerFile(st, f, get('authorization-policy-file') ?? '') : undefined, clientCa: get('client-ca-file') ?? '', tlsCert: get('tls-cert-file') ?? '', tlsKey: get('tls-private-key-file') ?? '', port: Number(get('secure-port') ?? 6443) } }
 }
 const defaultCfg: ApiCfg = { anonymous: true, authz: ['Node', 'RBAC'], clientCa: '/etc/kubernetes/pki/ca.crt', tlsCert: '/etc/kubernetes/pki/apiserver.crt', tlsKey: '/etc/kubernetes/pki/apiserver.key', port: 6443 }
 const RESTART_S = 30
@@ -141,6 +147,8 @@ export function ensureApiManifest(st: SimState) { const cp = cpNode(st); if (cp 
 // ---------- Identität ----------
 export interface Ident { user: string; groups: string[]; kind: 'cert' | 'token' | 'anonymous' }
 export function tokenUser(st: SimState, token: string): Ident | null {
+  const sat = sec(st).stoks?.[token]
+  if (sat) { if (sat.exp !== undefined && st.t >= sat.exp) return null; if (!saList(st).some(x => x.name === sat.name && x.ns === sat.ns)) return null; return { user: `system:serviceaccount:${sat.ns}:${sat.name}`, groups: ['system:serviceaccounts', `system:serviceaccounts:${sat.ns}`, 'system:authenticated'], kind: 'token' } }
   const rt = apiRt(st); if (!rt.cfg.tokenFile) return null
   const text = rt.tokens; if (!text) return null   // die Token-Datei wird nur beim Start des API-Servers gelesen
   for (const l of text.split('\n')) {
@@ -160,12 +168,26 @@ export const certIdent = (c: CertObj): Ident => ({ user: cnOf(c.subject), groups
 // ---------- RBAC ----------
 export interface Req { verb: string; group: string; resource: string; ns?: string; name?: string; path?: string }
 const ruleOk = (r: Rule, q: Req) => (r.apiGroups.includes('*') || r.apiGroups.includes(q.group)) && (r.resources.includes('*') || r.resources.includes(q.resource)) && (r.verbs.includes('*') || r.verbs.includes(q.verb)) && (!r.resourceNames?.length || (q.name !== undefined && r.resourceNames.includes(q.name)))
-export function can(st: SimState, id: Ident, q: Req, modes?: string[]): boolean {
-  if (id.groups.includes('system:masters')) return true
-  const m = modes ?? apiRt(st).cfg.authz
-  if (m.includes('AlwaysAllow')) return true
-  if (q.path !== undefined) return /^\/(version|healthz|livez|readyz)(\/.*)?$/.test(q.path) || (id.kind !== 'anonymous' && /^\/(api|apis|openapi|version)/.test(q.path))
-  if (!m.includes('RBAC')) return false
+const abacOk = (text: string | undefined, id: Ident, q: Req): boolean => {
+  for (const l of (text ?? '').split('\n')) {
+    if (!l.trim()) continue
+    let p: { spec?: { user?: string; group?: string; namespace?: string; resource?: string; apiGroup?: string; readonly?: boolean; nonResourcePath?: string } }
+    try { p = JSON.parse(l) } catch { continue }
+    const sp = p.spec; if (!sp) continue
+    if (sp.user && sp.user !== id.user && sp.user !== '*') continue
+    if (sp.group && !id.groups.includes(sp.group)) continue
+    if (!sp.user && !sp.group) continue
+    if (sp.readonly && !['get', 'list', 'watch'].includes(q.verb)) continue
+    if (q.path !== undefined) { if (sp.nonResourcePath && (sp.nonResourcePath === '*' || q.path.startsWith(sp.nonResourcePath.replace(/\*$/, '')))) return true; continue }
+    if (sp.namespace && sp.namespace !== '*' && sp.namespace !== q.ns) continue
+    if (sp.resource && sp.resource !== '*' && sp.resource !== q.resource) continue
+    if (sp.apiGroup && sp.apiGroup !== '*' && sp.apiGroup !== q.group) continue
+    return true
+  }
+  return false
+}
+const NODE_OK = new Set(['pods', 'nodes', 'services', 'endpoints', 'configmaps', 'secrets', 'persistentvolumes', 'persistentvolumeclaims', 'events', 'nodes/status', 'pods/status'])
+const rbacOk = (st: SimState, id: Ident, q: Req): boolean => {
   const s = sec(st); const all = id.kind === 'anonymous' ? [...id.groups, 'system:unauthenticated'] : id.groups
   for (const b of s.bindings) {
     if (b.ns !== undefined && b.ns !== q.ns) continue
@@ -173,6 +195,18 @@ export function can(st: SimState, id: Ident, q: Req, modes?: string[]): boolean 
     if (!hit) continue
     const role = s.roles.find(r => r.name === b.roleRef.name && (b.roleRef.kind === 'ClusterRole' ? r.ns === undefined : r.ns === b.ns))
     if (role?.rules.some(r => ruleOk(r, q))) return true
+  }
+  return false
+}
+/** Autorisierung: die Module der Reihenfolge nach; die erste Zustimmung beendet die Prüfung (Ablehnung → nächstes Modul). */
+export function can(st: SimState, id: Ident, q: Req, modes?: string[]): boolean {
+  if (id.groups.includes('system:masters')) return true
+  const rt = apiRt(st); const m = modes ?? rt.cfg.authz
+  for (const mode of m) {
+    if (mode === 'AlwaysAllow') return true
+    if (mode === 'ABAC' && abacOk(rt.cfg.abac, id, q)) return true
+    if (mode === 'Node' && id.groups.includes('system:nodes') && id.user.startsWith('system:node:') && q.path === undefined && NODE_OK.has(q.resource) && ['get', 'list', 'watch', 'update', 'patch', 'create'].includes(q.verb)) return true
+    if (mode === 'RBAC' && (q.path !== undefined ? (/^\/(version|healthz|livez|readyz)(\/.*)?$/.test(q.path) || (id.kind !== 'anonymous' && /^\/(api|apis|openapi|version)/.test(q.path))) : rbacOk(st, id, q))) return true
   }
   return false
 }
@@ -225,10 +259,10 @@ export function kubectlRbac(st: SimState, cmd: string, rest: string[], ns: strin
 
 // ---------- curl gegen den API-Server ----------
 const tok = (line: string) => (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(t => t.replace(/^(["'])(.*)\1$/, '$2'))
-const STATUS = (code: number, reason: string, message: string, details?: Record<string, unknown>) => JSON.stringify({ kind: 'Status', apiVersion: 'v1', metadata: {}, status: 'Failure', message, reason, ...(details ? { details } : {}), code }, null, 2)
+export const STATUS = (code: number, reason: string, message: string, details?: Record<string, unknown>) => JSON.stringify({ kind: 'Status', apiVersion: 'v1', metadata: {}, status: 'Failure', message, reason, ...(details ? { details } : {}), code }, null, 2)
 export const API_HOSTS = (st: SimState) => ['localhost', '127.0.0.1', CLUSTER_IP, cpNode(st).ip, 'kubernetes', 'kubernetes.default', 'kubernetes.default.svc', 'kubernetes.default.svc.cluster.local', '10.96.0.1', cpNode(st).name]
 const NS_RES = /^\/api\/v1\/namespaces\/([^/]+)\/([^/]+)(?:\/([^/?]+))?(?:\/([^/?]+))?$/
-function mapPath(path: string, method: string, watch: boolean): Req {
+export function mapPath(path: string, method: string, watch: boolean): Req {
   let m = NS_RES.exec(path); const verbOf = (name?: string) => (method === 'GET' ? (watch ? 'watch' : name ? 'get' : 'list') : method === 'POST' ? 'create' : method === 'DELETE' ? (name ? 'delete' : 'deletecollection') : method === 'PUT' ? 'update' : method === 'PATCH' ? 'patch' : 'get')
   if (m && !['pods', 'services', 'configmaps', 'secrets', 'serviceaccounts', 'persistentvolumeclaims', 'events', 'endpoints', 'resourcequotas', 'limitranges'].includes(m[2]) && !m[3]) { /* z. B. /api/v1/namespaces/default/finalize */ }
   if (m) return { verb: verbOf(m[3]), group: '', resource: m[3] ? m[2] + (m[4] ? '/' + m[4] : '') : m[2], ns: m[1], name: undefined, ...(m[3] ? { name: m[3] } : {}) } as Req
@@ -238,7 +272,7 @@ function mapPath(path: string, method: string, watch: boolean): Req {
   m = /^\/apis\/([^/]+)\/([^/]+)\/([^/?]+)(?:\/([^/?]+))?$/.exec(path); if (m) return { verb: verbOf(m[4]), group: m[1], resource: m[3], name: m[4] }
   return { verb: 'get', group: '', resource: '', path }
 }
-function listJson(st: SimState, q: Req): string | null {
+export function listJson(st: SimState, q: Req): string | null {
   const ns = q.ns; const meta = (n: string, x?: string) => ({ metadata: { name: n, ...(x ? { namespace: x } : {}) } })
   const L = (kind: string, ver: string, items: object[]) => JSON.stringify({ kind, apiVersion: ver, metadata: { resourceVersion: String(1000 + st.t) }, items }, null, 2)
   const nsf = <T extends { ns: string }>(l: T[]) => l.filter(x => !ns || x.ns === ns)
@@ -251,7 +285,7 @@ function listJson(st: SimState, q: Req): string | null {
   if (q.group === 'apps' && q.resource === 'deployments') return L('DeploymentList', 'apps/v1', nsf(st.deploys).map(d => meta(d.name, d.ns)))
   return L('List', 'v1', [])
 }
-const forbidden = (id: Ident, q: Req): string => {
+export const forbidden = (id: Ident, q: Req): string => {
   if (q.path !== undefined) return STATUS(403, 'Forbidden', `forbidden: User "${id.user}" cannot ${q.verb} path "${q.path}"`, undefined)
   const res = q.resource + (q.group ? '.' + q.group : '')
   const scope = q.ns ? `in the namespace "${q.ns}"` : 'at the cluster scope'
@@ -316,7 +350,7 @@ export function curlApi(st: SimState, line: string, node?: string): Result | nul
   const q = mapPath(path, method, watch)
   v(`> ${method} ${full} HTTP/2`); v(`> Host: ${host}:${port}`); if (basic) v(`> Authorization: Basic ${btoa(basic)}`); if (auth) v(`> ${auth.replace(/(bearer\s+)(\S+)/i, '$1***')}`)
   if (!can(st, id, q)) return respond(403, forbidden(id, q))
-  if (q.path !== undefined) return respond(200, q.path.startsWith('/version') ? JSON.stringify({ major: '1', minor: '30', gitVersion: st.ops?.api ?? 'v1.30.0', platform: 'linux/amd64' }, null, 2) : q.path.startsWith('/healthz') || q.path.startsWith('/livez') || q.path.startsWith('/readyz') ? 'ok' : JSON.stringify({ kind: 'APIVersions', versions: ['v1'] }, null, 2))
+  if (q.path !== undefined) { const d = discovery(q.path, st.ops?.api ?? 'v1.30.0'); return d === undefined ? respond(404, STATUS(404, 'NotFound', 'the server could not find the requested resource')) : respond(200, d) }
   if (method === 'GET') return respond(200, listJson(st, q) ?? '{}')
   return respond(method === 'POST' ? 201 : 200, JSON.stringify({ kind: 'Status', apiVersion: 'v1', status: 'Success', code: method === 'POST' ? 201 : 200 }, null, 2))
   function respond(code: number, body: string): Result {
@@ -345,18 +379,20 @@ export function kubectlToken(st: SimState, line: string, rerun: (l: string) => R
 export function kubectlAs(st: SimState, id: Ident, rest: string[], rerun: (l: string) => Result): Result {
   const cmd = rest[1]; const res = rest[2] ?? ''
   const nsI = rest.findIndex(x => x === '-n' || x === '--namespace'); const ns = nsI >= 0 ? rest[nsI + 1] : st.ctxNs; const all = rest.includes('-A') || rest.includes('--all-namespaces')
-  if (!['get', 'describe', 'delete'].includes(cmd)) return { out: 'Im Labor unterstützt --token die Befehle get, describe und delete.', err: true }
-  const kinds: Record<string, [string, string]> = { pod: ['', 'pods'], pods: ['', 'pods'], po: ['', 'pods'], node: ['', 'nodes'], nodes: ['', 'nodes'], ns: ['', 'namespaces'], namespace: ['', 'namespaces'], namespaces: ['', 'namespaces'], svc: ['', 'services'], service: ['', 'services'], services: ['', 'services'], deploy: ['apps', 'deployments'], deployment: ['apps', 'deployments'], deployments: ['apps', 'deployments'], cm: ['', 'configmaps'], configmap: ['', 'configmaps'], configmaps: ['', 'configmaps'], secret: ['', 'secrets'], secrets: ['', 'secrets'] }
-  const kk = kinds[res.split('/')[0]]; if (!kk) return { out: `Im Labor unterstützt --token nur: pods, nodes, namespaces, services, deployments, configmaps, secrets (nicht „${res}“).`, err: true }
+  if (!['get', 'describe', 'delete'].includes(cmd)) return { out: 'Im Labor unterstützen --token/--as die Befehle get, describe und delete.', err: true }
+  const kinds: Record<string, [string, string]> = { pod: ['', 'pods'], pods: ['', 'pods'], po: ['', 'pods'], node: ['', 'nodes'], nodes: ['', 'nodes'], ns: ['', 'namespaces'], namespace: ['', 'namespaces'], namespaces: ['', 'namespaces'], svc: ['', 'services'], service: ['', 'services'], services: ['', 'services'], deploy: ['apps', 'deployments'], deployment: ['apps', 'deployments'], deployments: ['apps', 'deployments'], cm: ['', 'configmaps'], configmap: ['', 'configmaps'], configmaps: ['', 'configmaps'], secret: ['', 'secrets'], secrets: ['', 'secrets'], sa: ['', 'serviceaccounts'], serviceaccount: ['', 'serviceaccounts'], serviceaccounts: ['', 'serviceaccounts'], role: ['rbac.authorization.k8s.io', 'roles'], roles: ['rbac.authorization.k8s.io', 'roles'], rolebinding: ['rbac.authorization.k8s.io', 'rolebindings'], rolebindings: ['rbac.authorization.k8s.io', 'rolebindings'], clusterrole: ['rbac.authorization.k8s.io', 'clusterroles'], clusterroles: ['rbac.authorization.k8s.io', 'clusterroles'], clusterrolebinding: ['rbac.authorization.k8s.io', 'clusterrolebindings'], clusterrolebindings: ['rbac.authorization.k8s.io', 'clusterrolebindings'], csr: ['certificates.k8s.io', 'certificatesigningrequests'], pv: ['', 'persistentvolumes'], job: ['batch', 'jobs'], jobs: ['batch', 'jobs'], ds: ['apps', 'daemonsets'], rs: ['apps', 'replicasets'] }
+  const kk = kinds[res.split('/')[0]]; if (!kk) return { out: `Im Labor unterstützt --token/--as nur: pods, nodes, namespaces, services, deployments, configmaps, secrets, serviceaccounts, roles, rolebindings, clusterroles, clusterrolebindings, jobs (nicht „${res}“).`, err: true }
   const name = rest.slice(3).find(x => !x.startsWith('-'))
-  const cluster = kk[1] === 'nodes' || kk[1] === 'namespaces'
+  const cluster = ['nodes', 'namespaces', 'clusterroles', 'clusterrolebindings', 'certificatesigningrequests', 'persistentvolumes'].includes(kk[1])
   const verb = cmd === 'delete' ? 'delete' : name ? 'get' : 'list'
   const q: Req = { verb, group: kk[0], resource: kk[1], ns: cluster || all ? undefined : ns, name }
   if (!can(st, id, q)) {
     const scope = cluster || all ? 'at the cluster scope' : `in the namespace "${ns}"`
     return { out: `Error from server (Forbidden): ${kk[1]}${kk[0] ? '.' + kk[0] : ''} is forbidden: User "${id.user}" cannot ${verb} resource "${kk[1]}" in API group "${kk[0]}" ${scope}`, err: true }
   }
-  return rerun(rest.join(' '))
+  // Die bereits autorisierte Anfrage läuft ohne erneute kubeconfig-Prüfung (sonst würde der Admin-Kontext sie wieder durch die Autorisierung schicken).
+  const x = sec(st) as unknown as { inKc?: boolean }; const was = x.inKc; x.inKc = true
+  try { return rerun(rest.join(' ')) } finally { x.inKc = was }
 }
 
 // ---------- Host-/Arbeitsplatz-Befehle ----------

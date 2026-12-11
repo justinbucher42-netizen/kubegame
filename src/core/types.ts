@@ -94,6 +94,9 @@ export type LabGoal =
   | { t: 'kc'; path?: string; current?: string; context?: { name: string; cluster?: string; user?: string; namespace?: string }; cluster?: { name: string; server?: string; ca?: boolean }; user?: { name: string; cert?: boolean; token?: string; embedded?: boolean } }
   | { t: 'whoami'; user: string; path?: string; context?: string }
   | { t: 'tls'; ok?: boolean; host?: string }
+  | { t: 'sa'; name: string; ns?: string; absent?: boolean }
+  | { t: 'rbacobj'; kind: 'role' | 'binding'; name: string; ns?: string; cluster?: boolean; absent?: boolean }
+  | { t: 'satoken'; name: string; ns?: string; kind?: 'request' | 'secret' }
   | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
   | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; valid?: boolean; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
   | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
