@@ -104,3 +104,13 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Diagramme** (`sims/Security.tsx`, jeweils echter Simulator über `replay`): `auth-pipeline`, `pki-chain`, `tls-matrix`.
 - **Vereinfachungen** (in den Missionen benannt): Kryptografie nur als Metadaten, `openssl verify` mit CN-Fallback (Go/Browser nicht), kubelet-Serverzertifikat nicht gegen eine CA geprüft, Neustart pauschal 30 s.
 - Tests: `simsec.test.ts` (21), `secdiagram.test.ts` (3).
+
+## Sektor 12: Identität & TLS II (`core/certs.ts`, `core/kcfg.ts`)
+- **`pki.ts` erweitert**: `PkiSeed` (`days` je Zertifikat, `wrongCa`, `noSan`, `noSigner`) für Fehlerszenarien in Labs; `openssl req -config`, `x509 -req -signkey`, `subjectAltName = @alt_names`-Abschnitte, `--out` (Doppelstrich).
+- **`certs.ts`**: `kubeadm certs check-expiration|renew`, `kubeadm init phase certs apiserver --apiserver-cert-extra-sans`, `base64 FILE`; Certificates API (`CertificateSigningRequest` per `apply`, `get/describe/delete csr`, `certificate approve|deny`, Signer `kube-apiserver-client` mit Usage-Prüfung → `Approved,Failed`, `expirationSeconds` ≥ 600, v1beta1/`signerName`-Fehler).
+- **`auth.ts` erweitert**: der laufende API-Server präsentiert das beim (Neu-)Start gelesene Zertifikat (`servedCert`); Erneuern wirkt erst nach Neustart; etcd-Prüfung (falsche/abgelaufene CA/Clientzertifikate → Absturz mit `x509`-Log).
+- **`kcfg.ts`**: kubeconfig als YAML (`/root/.kube/config`, `--kubeconfig`, `$KUBECONFIG`, `--context`), `kubectl config view|get-contexts|current-context|use-context|set-cluster|set-credentials|set-context|delete-*|rename-context`; Anmeldung: Server-URL, Host, TLS-Prüfung (Go-Meldungen), Zertifikat/Schlüssel/Token → Identität; Nicht-Admins laufen über die RBAC-Grundlage.
+- **Neue Ziele** (`LabGoal`): `kc`, `whoami`, `tls`, `csr`, `pki.valid`. `sed -i` am Arbeitsplatz unterstützt zusätzlich die Trennzeichen `#` und `|`.
+- **Diagramme** (`sims/Certs.tsx`, echter Simulator über `replay`): `cert-health`, `csr-flow`, `kubeconfig-map`.
+- **Vereinfachungen** (in den Missionen benannt): `$(cat … | base64 | tr -d '\n')` im CSR-Feld wird vom Simulator aufgelöst; Wortlaut der Meldung bei ungültiger Server-URL sinngemäß; kubelet-CA-Prüfung nicht simuliert; etcd-Zertifikatsfehler wirken beim (Neu-)Start des API-Servers.
+- Tests: `simcerts.test.ts` (15), `certdiagram.test.ts` (4).

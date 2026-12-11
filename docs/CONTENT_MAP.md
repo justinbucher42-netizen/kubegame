@@ -117,10 +117,10 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [6.5](https://smcgown.com/blog/kubernetes/6-5-tls-in-k8s-certificate-creation/) | Zertifikate erstellen | Produktion | ●●●●○ | openssl: Key, CSR, Signatur; Zertifikate pro Komponente | openssl, CSR | 6.4 |
-| ⬜ | [6.6](https://smcgown.com/blog/kubernetes/6-6-view-certificate-details/) | Zertifikatsdetails prüfen | Produktion | ●●●○○ | Zertifikate lesen und Fehler finden | openssl x509, Audit | 6.5 |
-| ⬜ | [6.7](https://smcgown.com/blog/kubernetes/6-7-certificates-api/) | Certificates API | Fortgeschritten | ●●●○○ | CertificateSigningRequest anlegen, approven | CSR-Objekt, approve | 6.5 |
-| ⬜ | [6.8](https://smcgown.com/blog/kubernetes/6-8-kubeconfig/) | kubeconfig | Grundlagen | ●●○○○ | clusters/users/contexts; Kontextwechsel | kubeconfig, context | 6.2 |
+| ✅ | [6.5](https://smcgown.com/blog/kubernetes/6-5-tls-in-k8s-certificate-creation/) | Zertifikate erstellen | Produktion | ●●●●○ | openssl: Key, CSR, Signatur; Zertifikate pro Komponente | openssl, CSR | 6.4 |
+| ✅ | [6.6](https://smcgown.com/blog/kubernetes/6-6-view-certificate-details/) | Zertifikatsdetails prüfen | Produktion | ●●●○○ | Zertifikate lesen und Fehler finden | openssl x509, Audit | 6.5 |
+| ✅ | [6.7](https://smcgown.com/blog/kubernetes/6-7-certificates-api/) | Certificates API | Fortgeschritten | ●●●○○ | CertificateSigningRequest anlegen, approven | CSR-Objekt, approve | 6.5 |
+| ✅ | [6.8](https://smcgown.com/blog/kubernetes/6-8-kubeconfig/) | kubeconfig | Grundlagen | ●●○○○ | clusters/users/contexts; Kontextwechsel | kubeconfig, context | 6.2 |
 
 ## Sektor 13 · Autorisierung – API Groups, RBAC, ServiceAccounts
 

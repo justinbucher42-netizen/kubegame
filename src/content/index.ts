@@ -11,13 +11,14 @@ import { z08Missions, z08Boss } from './z08'
 import { z09Missions, z09Boss } from './z09'
 import { z10Missions, z10Boss } from './z10'
 import { z11Missions, z11Boss } from './z11'
+import { z12Missions, z12Boss } from './z12'
 
 /**
  * Neue Kapitel hinzufügen: Datei content/zNN/ anlegen (Missionen + Boss) und hier eintragen.
  * Alles Weitere (Karte, Freischaltung, SRS, Review, Skilltree) ist datengetrieben.
  */
-export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions, ...z04Missions, ...z05Missions, ...z06Missions, ...z07Missions, ...z08Missions, ...z09Missions, ...z10Missions, ...z11Missions]
-export const BOSSES: Boss[] = [z01Boss, z02Boss, z03Boss, z04Boss, z05Boss, z06Boss, z07Boss, z08Boss, z09Boss, z10Boss, z11Boss]
+export const MISSIONS: Mission[] = [...z01Missions, ...z02Missions, ...z03Missions, ...z04Missions, ...z05Missions, ...z06Missions, ...z07Missions, ...z08Missions, ...z09Missions, ...z10Missions, ...z11Missions, ...z12Missions]
+export const BOSSES: Boss[] = [z01Boss, z02Boss, z03Boss, z04Boss, z05Boss, z06Boss, z07Boss, z08Boss, z09Boss, z10Boss, z11Boss, z12Boss]
 
 export { ZONES, SOURCE_PAGES }
 export const zoneById = (id: string): Zone => ZONES.find(z => z.id === id)!
