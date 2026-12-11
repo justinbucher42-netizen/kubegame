@@ -6,6 +6,7 @@
 import type { LabGoal, LabSeed, ImageDef } from './types'
 import { b64enc, b64dec, b64err, nameErr, keyErr, dumpObj, resolveEnv, mountFiles, runContainer, execIn, shell1, DEFAULT_IMAGES, type SCm, type SSecret, type CfgLookup } from './config'
 import { applyPods, promote, ensureRt, richLogs, richExec, richFile, richOut, describeRich, validateContainers, containerNames, type RichRt } from './pods'
+import { secCmd, secWatch, apiGate, apiRunning, kubectlRbac, rbacApply, authGoal } from './auth'
 import { initOps, lifecycle, etcdWatch, kubectlOps, hostOps, needsNode, opsGoal, pdbApply, nodeStatus, nodeVersion, shownTaints, nodeOps, ETCD_MANIFEST, type OpsState, type SPdb, type Hooks } from './ops'
 import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, fmtMi, DEFAULT_STRATEGY, type Strategy } from './rollout'
 import { parseYaml, asMap, asList, str, specFromYaml, parseTaint, taintStr, pick, evaluate, failMessage, tolerates, parseCpu, parseMem, fmtCpu, fmtMem, type PodSpec, type Taint, type Res, type NodeInfo } from './sched'
@@ -521,6 +522,7 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   const verb = cmd === 'create' ? 'creating' : cmd === 'replace' ? 'replacing' : 'applying'
   const bad = (field: string) => ({ out: `Error from server (BadRequest): error when ${verb} "${fname}": ${kind} in version "v1" cannot be handled as a ${kind}: strict decoding error: unknown field "${field}"`, err: true })
   if (!name) return { out: `error: error validating "${fname}": metadata.name fehlt`, err: true }
+  if (['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(kind)) { if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }; return rbacApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '') }
   if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
   if (kind === 'ConfigMap' || kind === 'Secret') return cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb)
   if (cmd !== 'apply' && cmd !== 'create') return { out: `Für ${kind} werden im Labor nur apply/create unterstützt.`, err: true }
@@ -623,7 +625,7 @@ function hostCmd(st: SimState, line: string, args: string[]): Result | null {
   if (args[0] === 'cat' && args[1] === KCFG) return { out: `apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nauthentication:\n  anonymous:\n    enabled: false\ncgroupDriver: systemd\nclusterDNS:\n- 10.96.0.10\nclusterDomain: cluster.local\nstaticPodPath: ${n.staticPath}\nsyncFrequency: 1m0s` }
   if (args[0] === 'ls') {
     const path = (args.filter(a => !a.startsWith('-'))[1] ?? '.').replace(/\/$/, '')
-    if (path === n.staticPath) return { out: [...(n.role === 'control-plane' && n.staticPath === '/etc/kubernetes/manifests' ? CP_STATIC : []), ...Object.keys(n.manifests)].join('  ') }
+    if (path === n.staticPath) return { out: [...new Set([...(n.role === 'control-plane' && n.staticPath === '/etc/kubernetes/manifests' ? CP_STATIC : []), ...Object.keys(n.manifests)])].join('  ') }
     if (path === '/etc/kubernetes') return { out: 'admin.conf  kubelet.conf  manifests  pki' }
     if (path === '/var/lib/kubelet') return { out: 'config.yaml  pki  pods' }
     return { out: Object.keys(st.files).join('  ') }
@@ -644,12 +646,12 @@ function hostCmd(st: SimState, line: string, args: string[]): Result | null {
   }
   if (args[0] === 'sed' && args[1] === '-i') {
     const m0 = /^s([\/#|])(.+?)\1(.*?)\1g?$/.exec((args[2] ?? '').replace(/^['"]|['"]$/g, '')); const m = m0 ? [m0[0], m0[2], m0[3]] : null; const fn = (args[3] ?? '').split('/').pop()!
-    if (underStatic(args[3] ?? '') && m) { if (!(fn in n.manifests)) return { out: `sed: can't read ${args[3]}: No such file or directory`, err: true }; if (!n.manifests[fn].includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fn} nicht vor (Datei unverändert)`, err: true }; n.manifests[fn] = n.manifests[fn].split(m[1]).join(m[2]); reconcile(st); return { out: '' } }
+    if (underStatic(args[3] ?? '') && m) { if (!(fn in n.manifests)) return { out: `sed: can't read ${args[3]}: No such file or directory`, err: true }; if (!n.manifests[fn].includes(m[1])) return { out: `sed: "${m[1]}" kommt in ${fn} nicht vor (Datei unverändert)`, err: true }; n.manifests[fn] = n.manifests[fn].split(m[1]).join(m[2].replace(/\\n/g, '\n')); reconcile(st); return { out: '' } }
     return null
   }
   if (args[0] === 'crictl' && args[1] === 'ps') {
     const mine = st.pods.filter(p => p.node === n.name && !p.pending)
-    const sys = n.role === 'control-plane' ? ['etcd', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler'] : []
+    const sys = n.role === 'control-plane' ? ['etcd', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler'].filter(x => x !== 'kube-apiserver' || apiRunning(st)) : []
     const row = (img: string, name: string, pod: string, i: number) => [`${'a1b2c3d4e5f6'.slice(0, 11 - String(i).length)}${i}`, img, '2 days ago', 'Running', name, '0', `p${String(i).padStart(11, '0')}`, pod]
     return { out: table([['CONTAINER', 'IMAGE', 'CREATED', 'STATE', 'NAME', 'ATTEMPT', 'POD ID', 'POD'], ...sys.map((x, i) => row(`registry.k8s.io/${x}:v1.30.0`, x, `${x}-${n.name}`, i + 1)), ...mine.map((p, i) => row(p.image, baseName(p.image), p.name, i + 10))]) }
   }
@@ -847,7 +849,7 @@ function runPipe(st: SimState, segs: string[]): Result {
 }
 const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L: cfgLookup(st) }), table, age }
 /** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
-function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); lifecycle(st, H); etcdWatch(st, H) }
+function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
 export function run(st: SimState, raw: string, piped = false): Result {
   { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
   if (!piped) { st.t += 9; advance(st) }
@@ -874,6 +876,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -892,6 +895,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   if (args[0] === 'ls') return { out: Object.keys(st.files).join('  ') }
   if (args[0] === 'curl') return curl(st, args.slice(1))
   if (args[0] !== 'kubectl') return { out: `${args[0]}: Befehl nicht verfügbar. In diesem Labor nutzt du kubectl (und curl).`, err: true }
+  { const g = apiGate(st); if (g) return g }
   const cmd = args[1]; const rest = args.slice(2)
   const nsFlag = flagVal(rest, 'namespace') ?? (rest.includes('-n') ? rest[rest.indexOf('-n') + 1] : undefined)
   const all = rest.includes('-A') || rest.includes('--all-namespaces')
@@ -908,6 +912,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   const nsHdr = all ? ['NAMESPACE'] : []
 
   { const ro = kubectlOps(st, cmd, rest, ns, all, H); if (ro) return ro }
+  { const ro = kubectlRbac(st, cmd, rest, ns, all, H); if (ro) return ro }
   // ---------- config ----------
   if (cmd === 'config') {
     if (rest[0] === 'set-context') {
@@ -1059,7 +1064,11 @@ export function run(st: SimState, raw: string, piped = false): Result {
     const fname = rest[(rest.includes('-f') ? rest.indexOf('-f') : rest.indexOf('--filename')) + 1]
     const f = st.files[fname]
     if (!f) return { out: `error: the path "${fname}" does not exist`, err: true }
-    if (f.kind === 'Object') return objectOp(st, cmd, f, fname, ns)
+    if (f.kind === 'Object') {
+      const docs = f.text.split(/^---\s*$/m).filter(d => d.replace(/^\s*#.*$/gm, '').trim() !== '')
+      if (docs.length > 1) { const rs = docs.map(d => objectOp(st, cmd, { ...f, text: d }, fname, ns)); return { out: rs.map(r => r.out).join('\n'), err: rs.some(r => r.err) } }
+      return objectOp(st, cmd, f, fname, ns)
+    }
     if (f.kind === 'Pod' || f.kind === 'Binding') return podFileOp(st, cmd, f, fname, ns, rest)
     const pf = parseFile(f)
     const fns = /^metadata:[\s\S]*?^\s{2}namespace:\s*(\S+)/m.exec(f.text)?.[1]; const dns = fns ?? ns
@@ -1511,6 +1520,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'deploy': { const ns = g.ns ?? 'default'; const d = st.deploys.find(d => d.name === g.name && d.ns === ns); if (!d) return false
       const running = podsOfDeploy(st, d).length
       return (g.image === undefined || d.image === g.image) && (g.replicas === undefined || (d.replicas === g.replicas && running === g.replicas)) }
+    case 'apiup': case 'flag': case 'can': case 'pki': return authGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
     case 'pods': return st.pods.filter(p => isUp(p) && p.ns === (g.ns ?? 'default') && p.labels[g.label[0]] === g.label[1]).length === g.n

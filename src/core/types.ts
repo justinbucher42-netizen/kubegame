@@ -27,6 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'drain-sim' | 'skew-matrix' | 'upgrade-flow' | 'etcd-backup'
+  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix'
   | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'
@@ -86,6 +87,10 @@ export interface ScheduleTask extends TaskBase {
 }
 /** Deklarative Ziele für Labor-Aufgaben (gegen den simulierten Cluster geprüft) */
 export type LabGoal =
+  | { t: 'apiup'; up: boolean }                                  // Sektor 11: kube-apiserver läuft (nicht abgestürzt/startend)
+  | { t: 'flag'; name: string; re?: string; absent?: boolean }   // Flag im kube-apiserver-Manifest
+  | { t: 'can'; user: string; groups?: string[]; verb: string; resource: string; group?: string; ns?: string; name?: string; yes?: boolean }
+  | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
   | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
   | { t: 'noDeploy'; name: string; ns?: string }
   | { t: 'pods'; label: [string, string]; n: number; ns?: string }   // laufende Pods mit Label
