@@ -23,6 +23,6 @@ Letzte Aktualisierung: laufend (siehe Git-Log). Branch: `claude/nifty-dirac-1t06
 Quellseiten lesen (Textauszüge: `scratchpad/txt`, ggf. neu von smcgown.com laden) → `src/content/zNN/` (Missionen `mNN.ts`, `boss.ts`, `index.ts`) → Eintrag in `src/content/index.ts` → ggf. Simulator-/Diagramm-Erweiterung → Vitest → E2E (`e2e/zoneN.mjs`) → Commit/Push → diese Datei aktualisieren.
 
 ## Nächster Schritt
-Integrationsmeilenstein nach Sektor 12 (`zone.mjs 12 --full`, `review.mjs`), danach Sektor 13 (z13 Autorisierung, Quellen 6.9–6.13): RBAC-Engine in `core/auth.ts` ausbauen (`create role/rolebinding`, `auth can-i`, `--as`, ClusterRoles, ServiceAccounts/TokenRequest, `kubectl proxy`).
+Sektor 13 (z13 Autorisierung, Quellen 6.9–6.13): RBAC-Engine in `core/auth.ts` ausbauen (`create role/rolebinding`, `auth can-i`, `--as`, ClusterRoles, ServiceAccounts/TokenRequest, `kubectl proxy`).
 E2E gegen Snapshot (Hot-Reload-sicher, nie zwei Läufe gleichzeitig auf einem Port): `scripts/e2e-snap.sh e2e/<skript>`.
-Integrationstest `--full` und `review.mjs` zuletzt nach Sektor 10 (zone/review) grün; nächster nach Sektor 12.
+Integrationstest nach Sektor 12 grün: `zone.mjs 12 --full` (Sektoren 1–12 durchgespielt, Persistenz 53 Missionen, keine Konsolenfehler) und `review.mjs` (SRS, Export/Import/Reset). Dabei gefunden und behoben: Klassifizierungs-Texte in m-11-4 (`ca.crt` war Teilstring von `etcd/ca.crt`, flaky). Nächster Integrationstest nach Sektor 14.
