@@ -131,7 +131,7 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **NetworkPolicy**: Validierung (`podSelector` Pflicht, `ports` als Liste, CIDR/ipBlock), `get/describe/delete netpol`, `kubectl label namespace`, automatisches Label `kubernetes.io/metadata.name`; Auswerter `netCheck`/`connect` (Ingress/Egress, podSelector/namespaceSelector UND/ODER, ipBlock mit except, Ports/endPort/benannte Ports, Service-Auflösung, DNS-Falle: Namen brauchen Egress zu kube-dns UDP 53); `curl`/`wget`/`nc -zv` im Pod. Mit `cni: flannel` werden Policies angenommen, aber nicht durchgesetzt.
 - **Neue Ziele** (`LabGoal`): `netpol`, `net`, `secctx`, `regsecret`, `nslabel`, `podup`.
 - **Diagramme** (`sims/Wsec.tsx`, echter Simulator): `img-pull`, `sec-ctx`, `netpol-flow`.
-- **Vereinfachungen**: Mini-docker ohne `build`; SCTP, NodePort, port-forward nicht modelliert; ipBlock gegen Pod-IPs vereinfacht; seccomp, SELinux/AppArmor und Pod Security Admission nicht modelliert; Netzwerk-Plugin nur als Schalter calico/flannel.
+- **Vereinfachungen**: Mini-docker ohne `build`; SCTP und port-forward nicht modelliert (NodePort existiert seit Sektor 17, NetworkPolicies wirken darauf aber nicht); ipBlock gegen Pod-IPs vereinfacht; seccomp, SELinux/AppArmor und Pod Security Admission nicht modelliert; Netzwerk-Plugin nur als Schalter calico/flannel.
 - Tests: `simwsec.test.ts` (16), `wsecdiagram.test.ts` (3).
 
 
