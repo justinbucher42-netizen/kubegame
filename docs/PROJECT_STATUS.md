@@ -35,3 +35,8 @@ Integrationstest nach Sektor 14 grün: `zone.mjs 14 --full` (Sektoren 1–14 dur
 
 ## Bewertung der dokumentierten Limitationen (Sektoren 11–14)
 Geprüft in der Abschlussphase: Die Vereinfachungen (siehe `docs/ARCHITECTURE.md`, Abschnitte Sektor 11–14) sind lernzielneutral und werden in den Missionen als Callouts benannt (Webhook-Modus ohne Wirkung, Node-Autorisierer vereinfacht, Pods mit ServiceAccount nicht ausgeführt, kubelet-CA-Prüfung, seccomp/SELinux/AppArmor/PSA nicht modelliert, Plug-in nur als Schalter). Eine Erweiterung wäre nur Aufwand ohne Lernzugewinn und wurde bewusst **nicht** umgesetzt. Die Aussage „NodePort nicht modelliert“ (Sektor 14) ist seit Sektor 17 überholt und in ARCHITECTURE.md korrigiert; NetworkPolicies gelten weiterhin nicht für NodePort-Zugriffe.
+
+## Abschlussprüfung (alle 18 Sektoren)
+- `zone.mjs 18 --full`: alle 18 Sektoren durchgespielt (83 Missionen, 18 Bosse, 370 Karten, 1109 s), keine Konsolenfehler.
+- `review.mjs`: SRS-Intervalle, Rückfälle, Fehlerliste, Export/Import/Reset, ungültiges Backup – alle ✓, keine Konsolenfehler.
+- `tsc` sauber, 299 Unit-Tests grün, Produktions-Build ok; Sichtprüfungen `visual16–18.mjs` (Desktop 1200×900 und Mobil 390×844).
