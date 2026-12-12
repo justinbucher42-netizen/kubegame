@@ -1,0 +1,206 @@
+import type { Mission } from '../../core/types'
+import { NODES } from './shared'
+
+const DOCKERFILE = 'FROM ubuntu\n\nRUN apt-get update && apt-get -y install python\n\nRUN pip install flask flask-mysql\n\nCOPY . /opt/source-code\n\nENTRYPOINT FLASK_APP=/opt/source-code/app.py flask run'
+
+export const m151: Mission = {
+  id: 'm-15-1', zoneId: 'z15', order: 1, title: 'Storage in Docker: Schichten, Volumes, Treiber', sourceId: '7.1', alsoSources: ['7.2'], difficulty: 2, minutes: 45,
+  alert: 'DATEN-ARCHIV · Ein Container stirbt – und mit ihm alles, was er geschrieben hat. Bevor Kubernetes Daten rettet, musst du verstehen, wo Docker sie ablegt.',
+  briefing: 'Ein Image besteht aus **schreibgeschützten Schichten**; jeder Container bekommt darüber eine **schreibbare Container-Schicht**, die mit ihm verschwindet. Was bleiben soll, gehört auf ein **Volume** (von Docker verwaltet) oder einen **Bind-Mount** (beliebiger Host-Pfad). Welche Technik die Schichten verwaltet, regelt der **Storage-Treiber**; Volumes verwalten **Volume-Treiber**.',
+  concepts: [
+    { id: 'sd.layers', title: 'Image-Schichten', skill: 'storage', summary: 'Jede Dockerfile-Anweisung (`FROM`, `RUN`, `COPY` …) erzeugt eine **schreibgeschützte Schicht**. Schichten werden zwischengespeichert und von allen Containern des Images **geteilt** – das spart Bauzeit und Plattenplatz.' },
+    { id: 'sd.cow', title: 'Container-Schicht & Copy-on-Write', skill: 'storage', summary: '`docker run` legt über dem Image eine **schreibbare Schicht** an. Ändert ein Container eine Image-Datei, wird sie zuerst in diese Schicht **kopiert** (Copy-on-Write). Wird der Container gelöscht, sind Schicht und Änderungen weg.' },
+    { id: 'sd.mounts', title: 'Volume & Bind-Mount', skill: 'storage', summary: '**Volume**: `docker volume create` / `-v name:/pfad` – liegt unter `/var/lib/docker/volumes`, von Docker verwaltet. **Bind-Mount**: `-v /host/pfad:/pfad` oder `--mount type=bind,source=…,target=…` – ein beliebiges Host-Verzeichnis. Beide überleben den Container.' },
+    { id: 'sd.driver', title: 'Storage- vs. Volume-Treiber', skill: 'storage', summary: '**Storage-Treiber** (`overlay2`, `aufs`, `btrfs`, `zfs`, `devicemapper`) bauen Schichten und Copy-on-Write. **Volume-Treiber** (Standard `local`; Plug-ins wie REX-Ray) legen Volumes an – z. B. auf Cloud-Speicher.' },
+  ],
+  theory: [
+    {
+      title: 'Schichten: So ist ein Image gebaut', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Docker legt seine Daten standardmäßig unter **`/var/lib/docker/`** ab: `containers/` (alles zu Containern), `image/` (alles zu Images), `volumes/` (Volumes) und weitere Ordner. Entscheidend ist die **Schichtenarchitektur**: Jede Anweisung im Dockerfile erzeugt eine Schicht, die nur die **Änderungen** gegenüber der vorherigen enthält.' },
+        { t: 'code', lang: 'text', code: DOCKERFILE, caption: 'Fünf Anweisungen = fünf Schichten' },
+        { t: 'compare', head: ['Schicht', 'Anweisung', 'Inhalt (Größenordnung)'], rows: [['1', '`FROM ubuntu`', 'Basis-Betriebssystem (~120 MB)'], ['2', '`RUN apt-get … install python`', 'apt-Pakete (~300 MB)'], ['3', '`RUN pip install flask flask-mysql`', 'Python-Pakete'], ['4', '`COPY . /opt/source-code`', 'dein Quellcode'], ['5', '`ENTRYPOINT …`', 'Startbefehl (Metadaten)']] },
+        { t: 'text', md: 'Eine zweite Anwendung mit gleicher Basis, aber anderem Quellcode **wiederverwendet** die ersten drei Schichten aus dem Cache und baut nur die letzten beiden neu. Vorteile: **Geschwindigkeit** (schnellere Builds), **Speicher** (nichts doppelt) und **Flexibilität** (bei Codeänderungen wird nur die oberste Schicht neu gebaut).' },
+        { t: 'callout', kind: 'best', title: 'Reihenfolge zahlt sich aus', md: 'Was sich selten ändert (Basis, Pakete) steht **oben im Dockerfile**, Quellcode **am Ende**. Dann bleibt der teure Teil im Cache, wenn du nur `app.py` änderst.' },
+      ],
+    },
+    {
+      title: 'Container-Schicht und Copy-on-Write', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Nach dem Build sind die Image-Schichten **schreibgeschützt** – und sie werden von **allen** Containern dieses Images geteilt. Startest du einen Container, legt Docker darüber eine **neue schreibbare Schicht**. Logdateien, temporäre Dateien, alles, was im Container geändert wird, landet dort.' },
+        { t: 'steps', title: 'Copy-on-Write am Beispiel `app.py`', steps: [
+          { title: 'Datei liegt im Image', md: '`/opt/source-code/app.py` gehört zur (schreibgeschützten) Schicht 4 – dieselbe Schicht nutzen auch andere Container.' },
+          { title: 'Container will sie ändern', md: 'Bevor die Änderung gespeichert wird, **kopiert** Docker die Datei automatisch in die schreibbare Container-Schicht.' },
+          { title: 'Änderung geschieht an der Kopie', md: 'Alle weiteren Schreibzugriffe betreffen nur die Kopie. Das Image bleibt unverändert.' },
+          { title: 'Container wird gelöscht', md: 'Die Container-Schicht – samt geänderter `app.py` und allen neuen Dateien (z. B. `temp.txt`) – wird **mit gelöscht**.' },
+        ] },
+        { t: 'callout', kind: 'internal', title: 'Wo läuft das? Der Storage-Treiber', md: 'Schichten, Copy-on-Write und die Container-Schicht stellt der **Storage-Treiber** bereit: **overlay2** (heute Standard und empfohlen), älter `aufs`, außerdem `btrfs`, `zfs` und `devicemapper`. Die Wahl hängt vom Betriebssystem und den Anforderungen ab (Snapshots, Kompression, Leistung).' },
+      ],
+    },
+    {
+      title: 'Daten behalten: Volumes und Bind-Mounts', level: 'advanced',
+      blocks: [
+        { t: 'text', md: 'Soll etwas **bleiben** – etwa die Daten einer Datenbank –, hängt man dem Container ein Speicherverzeichnis von außen ein. Zwei Arten:' },
+        { t: 'compare', head: ['', 'Volume-Mount', 'Bind-Mount'], rows: [['Anlegen', '`docker volume create data_volume`; oder automatisch beim ersten `-v`', 'Das Host-Verzeichnis existiert schon (z. B. `/data/mysql`)'], ['Ort', '`/var/lib/docker/volumes/data_volume`', 'Beliebiger Pfad auf dem Docker-Host'], ['Verwaltung', 'durch Docker', 'durch dich'], ['Kurzform', '`-v data_volume:/var/lib/mysql`', '`-v /data/mysql:/var/lib/mysql`'], ['Ausführlich', '`--mount type=volume,source=data_volume,target=/var/lib/mysql`', '`--mount type=bind,source=/data/mysql,target=/var/lib/mysql`']] },
+        { t: 'code', lang: 'bash', code: 'docker volume create data_volume\ndocker run -d --name db -v data_volume:/var/lib/mysql mysql\n# Volume gibt es noch nicht? Docker legt es automatisch an:\ndocker run -d -v data_volume2:/var/lib/mysql mysql\nls /var/lib/docker/volumes\n\n# Bind-Mount mit der expliziten, empfohlenen Syntax:\ndocker run -d --mount type=bind,source=/data/mysql,target=/var/lib/mysql mysql' },
+        { t: 'diagram', id: 'docker-layers', caption: 'Derselbe Ablauf mit drei Datenablagen – der Simulator führt jeden Befehl wirklich aus.' },
+        { t: 'callout', kind: 'source', title: 'Korrekturen und Anmerkungen zur Quelle', md: '(1) Der Build-Befehl `docker build Dockerfile -t user/custom-docker-app` ist **falsch**: richtig ist `docker build -t user/custom-docker-app .` – der letzte Parameter ist der **Build-Kontext** (Verzeichnis), nicht die Datei. (2) Das Beispiel mit `--mount` endet mit einem **verirrten Backtick** (`… mysql\``) – der gehört nicht zum Befehl. (3) `--mount` ist expliziter und lesbarer als `-v`; `-v` funktioniert aber weiterhin. Ein Unterschied: **`-v` legt ein fehlendes Host-Verzeichnis an, `--mount type=bind` meldet einen Fehler** (so verhält es sich im Simulator). (4) „Overlay“ und „Overlay2“: Overlay2 ist der moderne Treiber; AUFS gilt als veraltet.' },
+      ],
+    },
+    {
+      title: 'Treiber: Storage-Treiber ≠ Volume-Treiber', level: 'production',
+      blocks: [
+        { t: 'text', md: 'Zwei verschiedene Dinge heißen „Treiber“. **Storage-Treiber** (Abschnitt oben) verwalten **Image- und Container-Schichten**. **Volume-Treiber-Plug-ins** verwalten **Volumes**: Anlegen, Verwalten, An-/Abhängen. Der Standard ist **`local`** – Daten unter `/var/lib/docker/volumes`. Plug-ins für Cloud- und Netzwerkspeicher (Azure File Storage, DigitalOcean Block Storage, Google Persistent Disk, VMware vSphere, **REX-Ray** u. a.) legen Volumes dort an.' },
+        { t: 'code', lang: 'bash', code: 'docker plugin install rexray/ebs\ndocker volume create -d rexray/ebs ebs-vol\ndocker run -d --name mysql --volume-driver rexray/ebs \\\n  --mount src=ebs-vol,target=/var/lib/mysql mysql' },
+        { t: 'callout', kind: 'pitfall', title: 'Ohne Plug-in kein Volume', md: 'Der Treiber muss auf dem Docker-Host **installiert** sein: `docker run --volume-driver rexray/ebs …` ohne Plug-in endet mit `error looking up volume plugin rexray/ebs: plugin "rexray/ebs" not found`. Teste es im Labor.' },
+        { t: 'callout', kind: 'source', title: 'Hinweis zu REX-Ray (nicht vollständig geprüft)', md: 'Die Quelle nutzt REX-Ray als Beispiel. Nach meinem Kenntnisstand wird das Projekt **nicht mehr aktiv gepflegt** – für neue Umgebungen sind CSI-Treiber der Standardweg (Mission 3). Das Beispiel dient hier dem Verständnis des Prinzips; bitte prüfe den Projektstatus selbst, bevor du es produktiv einsetzt. Der Simulator kennt Plug-ins nur als Namensliste (`docker plugin install|ls`).' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm151-c1', kind: 'classify', concepts: ['sd.layers', 'sd.cow', 'sd.mounts'],
+      prompt: 'Wo liegt die Sache – in einer **Image-Schicht**, in der **Container-Schicht** oder auf einem **Volume**?',
+      categories: ['Image-Schicht', 'Container-Schicht', 'Volume'],
+      items: [
+        { text: 'Das Basis-Betriebssystem `ubuntu` aus `FROM`', cat: 0, why: 'Teil des Images: schreibgeschützt und von allen Containern geteilt.' },
+        { text: 'Quellcode, den `COPY` ins Image gebracht hat', cat: 0, why: 'Der Build legt ihn in eine Image-Schicht – danach nur lesbar.' },
+        { text: 'Datei `temp.txt`, die jemand im laufenden Container anlegt', cat: 1, why: 'Alle Schreibzugriffe landen in der schreibbaren Container-Schicht.' },
+        { text: 'Geänderte Kopie von `app.py` (Copy-on-Write)', cat: 1, why: 'Vor dem Speichern wird die Datei aus der Image-Schicht hierher kopiert.' },
+        { text: 'MySQL-Daten unter `/var/lib/docker/volumes/data_volume`', cat: 2, why: 'Ein Volume liegt außerhalb der Container-Schicht und überlebt den Container.' },
+        { text: 'Anwendungslog ohne eingehängtes Verzeichnis', cat: 1, why: 'Ohne Mount gehört es zur Container-Schicht – beim Löschen weg.' },
+      ],
+      hint: 'Frage dich: kann der Container es ändern? Und überlebt es `docker rm`?',
+      explain: 'Image-Schichten: nur lesbar, geteilt. Container-Schicht: schreibbar, vergänglich. Volume: von Docker verwaltet, bleibt.',
+    },
+    {
+      id: 'm151-c2', kind: 'order', concepts: ['sd.cow', 'sd.layers'],
+      prompt: 'Bringe den Copy-on-Write-Ablauf in die richtige Reihenfolge.',
+      items: ['Der Container will `app.py` aus dem Image ändern', 'Docker kopiert die Datei in die schreibbare Container-Schicht', 'Die Änderung wird an der Kopie gespeichert', 'Die Image-Schicht bleibt unverändert und für andere Container nutzbar', 'Der Container wird gelöscht – die Kopie verschwindet mit der Container-Schicht'],
+      hint: 'Erst kopieren, dann ändern.',
+      explain: 'Copy-on-Write: kopiert wird erst beim ersten Schreibzugriff. Das Image selbst ändert sich nie – nur ein neuer Build erzeugt neue Schichten.',
+    },
+    {
+      id: 'm151-c3', kind: 'lab', concepts: ['sd.cow', 'sd.mounts'],
+      prompt: '**Daten, die nicht bleiben.** Starte `docker run -d --name db1 mysql`, schreibe mit `docker exec db1 sh -c "echo bestellung-42 > /var/lib/mysql/orders.db"` eine Datei, entferne den Container (`docker rm -f db1`) und starte `db2` mit demselben Image. Prüfe mit `docker exec db2 cat /var/lib/mysql/orders.db`, dass die Datei **fehlt**.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: 'Container `db1` gestartet und beschrieben', goal: { t: 'ran', re: '^docker exec db1 sh -c .*orders\\.db' } },
+        { text: 'Container `db1` entfernt', goal: { t: 'ran', re: '^docker rm -f db1' } },
+        { text: 'Zweiter Container gestartet und nachgesehen', goal: { t: 'ran', re: '^docker exec db2 cat /var/lib/mysql/orders\\.db' } },
+      ],
+      solution: ['docker run -d --name db1 mysql', 'docker exec db1 sh -c "echo bestellung-42 > /var/lib/mysql/orders.db"', 'docker rm -f db1', 'docker run -d --name db2 mysql', 'docker exec db2 cat /var/lib/mysql/orders.db'],
+      hint: 'Die Datei lag in der Container-Schicht von `db1` – und die gibt es nicht mehr.',
+      explain: 'Ohne Volume gehört `/var/lib/mysql` zur Container-Schicht. `docker rm` löscht sie – der neue Container startet mit einem frischen Dateisystem (`No such file or directory`).',
+    },
+    {
+      id: 'm151-c4', kind: 'lab', concepts: ['sd.mounts', 'sd.cow'],
+      prompt: '**Dieselbe Übung mit Volume.** Lege das Volume `data_volume` an (`docker volume create data_volume`), starte `db1` mit `-v data_volume:/var/lib/mysql`, schreibe `orders.db`, entferne `db1`, starte `db2` mit **demselben Volume** und lies die Datei – sie muss da sein.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: 'Volume `data_volume` existiert', goal: { t: 'dvol', name: 'data_volume' } },
+        { text: 'Die Daten liegen auf dem Volume', goal: { t: 'vfile', store: 'volume:data_volume', path: '/orders.db', has: 'bestellung-42' } },
+        { text: 'Neuer Container `db2` liest die Daten', goal: { t: 'ran', re: '^docker exec db2 cat /var/lib/mysql/orders\\.db' } },
+      ],
+      solution: ['docker volume create data_volume', 'docker run -d --name db1 -v data_volume:/var/lib/mysql mysql', 'docker exec db1 sh -c "echo bestellung-42 > /var/lib/mysql/orders.db"', 'docker rm -f db1', 'docker run -d --name db2 -v data_volume:/var/lib/mysql mysql', 'docker exec db2 cat /var/lib/mysql/orders.db'],
+      hint: 'Beide Container bekommen `-v data_volume:/var/lib/mysql`.',
+      explain: 'Das Volume lebt unter `/var/lib/docker/volumes/data_volume`, unabhängig von Containern. `db2` hängt dasselbe Volume ein und sieht die Datei.',
+    },
+    {
+      id: 'm151-c5', kind: 'lab', concepts: ['sd.mounts'],
+      prompt: '**Bind-Mount.** Auf dem Docker-Host liegt externer Speicher unter `/data/mysql`. Starte `db1` so, dass die Datenbankdaten dort landen – verwende die **explizite Syntax** `--mount type=bind,source=…,target=…`. Schreibe `orders.db` und prüfe auf dem **Host** mit `cat /data/mysql/orders.db`.',
+      seed: { nodes: NODES, vol: { nodeDirs: { workstation: ['/data/mysql'] } } },
+      goals: [
+        { text: 'Container mit Bind-Mount gestartet', goal: { t: 'ran', re: '^docker run -d --name db1 --mount type=bind,source=/data/mysql,target=/var/lib/mysql mysql' } },
+        { text: 'Die Datei liegt auf dem Host-Verzeichnis', goal: { t: 'vfile', store: 'ws', path: '/data/mysql/orders.db', has: 'bestellung-42' } },
+        { text: 'Du hast auf dem Host nachgesehen', goal: { t: 'ran', re: '^cat /data/mysql/orders\\.db' } },
+      ],
+      solution: ['docker run -d --name db1 --mount type=bind,source=/data/mysql,target=/var/lib/mysql mysql', 'docker exec db1 sh -c "echo bestellung-42 > /var/lib/mysql/orders.db"', 'cat /data/mysql/orders.db'],
+      hint: '`type=bind`, `source` ist der Host-Pfad, `target` der Pfad im Container.',
+      explain: 'Beim Bind-Mount liegt die Datei direkt im Host-Verzeichnis – du verwaltest den Ort selbst. Existiert die Quelle nicht, meldet `--mount` einen Fehler (`bind source path does not exist`).',
+    },
+    {
+      id: 'm151-c6', kind: 'terminal', concepts: ['sd.mounts'],
+      prompt: 'Schreibe `docker run -d -v data_volume:/var/lib/mysql mysql` mit der **modernen `--mount`-Syntax** um (Volume-Mount, Quelle `data_volume`, Ziel `/var/lib/mysql`).',
+      accept: ['^docker run -d --mount type=volume,(?:source|src)=data_volume,(?:target|dst|destination)=/var/lib/mysql mysql$'],
+      example: 'docker run -d --mount type=volume,source=data_volume,target=/var/lib/mysql mysql',
+      output: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      near: [{ re: 'type=bind', msg: 'Ein Bind-Mount nutzt einen Host-Pfad. Für ein von Docker verwaltetes Volume heißt der Typ `volume`.' }, { re: '^docker run -d -v', msg: 'Gesucht ist die `--mount`-Form mit `key=value`-Paaren.' }],
+      hint: 'type=…,source=…,target=…',
+      explain: '`--mount` benennt jeden Parameter – das ist lesbarer als die Doppelpunkt-Schreibweise von `-v`.',
+    },
+    {
+      id: 'm151-c7', kind: 'lab', concepts: ['sd.driver', 'sd.mounts'],
+      prompt: '**Volume-Treiber.** Versuche `docker volume create -d rexray/ebs ebs-vol` – es scheitert, weil das Plug-in fehlt. Installiere es mit `docker plugin install rexray/ebs`, lege das Volume an und starte `mysql` mit `--volume-driver rexray/ebs --mount src=ebs-vol,target=/var/lib/mysql`.',
+      seed: { nodes: NODES },
+      goals: [
+        { text: 'Fehlversuch ohne Plug-in gemacht', goal: { t: 'ran', re: '^docker volume create -d rexray/ebs ebs-vol' } },
+        { text: 'Plug-in installiert', goal: { t: 'ran', re: '^docker plugin install rexray/ebs' } },
+        { text: 'Volume `ebs-vol` existiert', goal: { t: 'dvol', name: 'ebs-vol' } },
+        { text: 'Container mit Treiber gestartet', goal: { t: 'ran', re: '^docker run .*--volume-driver rexray/ebs .*--mount src=ebs-vol,target=/var/lib/mysql mysql' } },
+      ],
+      solution: ['docker volume create -d rexray/ebs ebs-vol', 'docker plugin install rexray/ebs', 'docker volume create -d rexray/ebs ebs-vol', 'docker run -d --name mysql --volume-driver rexray/ebs --mount src=ebs-vol,target=/var/lib/mysql mysql', 'docker volume ls'],
+      hint: 'Erst das Plug-in, dann das Volume.',
+      explain: 'Volume-Treiber sind Plug-ins des Docker-Hosts. Ohne `docker plugin install` kennt Docker den Treiber nicht.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm151-q1', kind: 'choice', concepts: ['sd.driver'],
+      prompt: 'Welche Komponente verwaltet **Image-Schichten und Copy-on-Write** – nicht Volumes?',
+      options: [
+        { text: 'Der Storage-Treiber (z. B. overlay2).', why: '' },
+        { text: 'Der Volume-Treiber (z. B. local).', why: 'Volume-Treiber legen Volumes an – Schichten verwalten sie nicht.' },
+        { text: 'Der Docker-Client.', why: 'Der Client schickt nur Befehle an den Daemon.' },
+        { text: 'Das Dockerfile.', why: 'Das Dockerfile beschreibt den Build, es verwaltet keine Speicherung.' },
+      ],
+      correct: 0,
+      hint: 'Zwei Sorten Treiber – welche kümmert sich um Schichten?',
+      explain: 'Storage-Treiber: Schichten, Container-Schicht, Copy-on-Write. Volume-Treiber: Volumes.',
+    },
+    {
+      id: 'm151-q2', kind: 'multi', concepts: ['sd.layers', 'sd.cow', 'sd.mounts'],
+      prompt: 'Welche Aussagen stimmen?',
+      options: [
+        { text: 'Ein Container kann Dateien aus Image-Schichten direkt im Image ändern.', correct: false, why: 'Image-Schichten sind schreibgeschützt; geändert wird eine Kopie in der Container-Schicht.' },
+        { text: 'Alle Container eines Images teilen sich dessen Image-Schichten.', correct: true, why: 'Deshalb sparen Schichten Platz.' },
+        { text: 'Nach `docker rm` sind Dateien in der Container-Schicht verloren.', correct: true, why: 'Die Schicht lebt nur so lange wie der Container.' },
+        { text: 'Ein Bind-Mount legt seine Daten unter `/var/lib/docker/volumes` ab.', correct: false, why: 'Das tut ein Volume. Ein Bind-Mount nutzt einen beliebigen Host-Pfad.' },
+        { text: 'Ändert sich nur `app.py`, baut Docker die unteren Schichten aus dem Cache.', correct: true, why: 'Nur die Schichten ab der geänderten Zeile werden neu gebaut.' },
+      ],
+      hint: 'Image = lesbar und geteilt; Container-Schicht = schreibbar und vergänglich.',
+      explain: 'Image-Schichten ändern sich nur durch einen neuen Build. Alles Bleibende gehört auf ein Volume oder in einen Bind-Mount.',
+    },
+    {
+      id: 'm151-q3', kind: 'diagnose', concepts: ['sd.cow', 'sd.mounts'],
+      prompt: 'Nach einem Update des MySQL-Containers sind **alle Daten weg**.',
+      scenario: 'Der Betrieb hat den Container mit `docker rm -f mysql` entfernt und mit `docker run -d --name mysql mysql:8` neu gestartet. Im alten Container wurde nie ein Volume eingehängt.',
+      needClues: 2,
+      commands: [
+        { label: 'docker volume ls', re: '^docker volume ls$', out: 'DRIVER    VOLUME NAME\n(leer – es wurde nie ein Volume angelegt)', clue: true },
+        { label: 'docker inspect mysql', re: '^docker inspect mysql$', out: '"Mounts": []', clue: true },
+        { label: 'docker ps', re: '^docker ps$', out: 'mysql   Up 5 seconds', },
+        { label: 'ls /var/lib/docker/volumes', re: '^ls /var/lib/docker/volumes$', out: '(keine MySQL-Volumes)', clue: true },
+      ],
+      question: 'Was ist die Ursache?',
+      options: [
+        { text: 'Die Daten lagen nur in der Container-Schicht und wurden mit dem Container gelöscht.', why: '' },
+        { text: 'Der Storage-Treiber overlay2 ist defekt.', why: 'Es gibt keinen Hinweis auf einen Treiberfehler – es fehlte einfach ein Volume.' },
+        { text: 'Das Image `mysql:8` ist zu neu.', why: 'Die Version erklärt keinen Datenverlust.' },
+        { text: 'Docker löscht Volumes bei jedem Neustart.', why: 'Volumes bleiben bestehen – hier gab es keines.' },
+      ],
+      correct: 0,
+      hint: 'Was bleibt nach `docker rm` übrig, wenn nichts eingehängt war?',
+      explain: 'Ohne Volume oder Bind-Mount existiert die Datenbank nur in der Container-Schicht. Künftig `-v data_volume:/var/lib/mysql` verwenden.',
+    },
+  ],
+  reward: { xp: 520, credits: 150, item: 'Schichten-Schlüssel', lore: 'Du weißt, welche Schicht stirbt und welche bleibt – das erste Gesetz des Archivs.' },
+  summary: [
+    'Docker legt Daten unter `/var/lib/docker/` ab: `containers/`, `image/`, `volumes/`.',
+    'Jede Dockerfile-Zeile = **schreibgeschützte Image-Schicht**; Schichten werden gecacht und geteilt.',
+    '`docker run` legt eine **schreibbare Container-Schicht** an; **Copy-on-Write** kopiert Image-Dateien erst beim Ändern. `docker rm` löscht die Schicht.',
+    '**Volume** (`-v name:/pfad`, von Docker verwaltet) vs. **Bind-Mount** (`-v /host:/pfad`, `--mount type=bind`) – beide überleben den Container.',
+    '**Storage-Treiber** (overlay2 …) verwalten Schichten, **Volume-Treiber** (`local`, Plug-ins) Volumes; Plug-ins müssen installiert sein.',
+    'Quellkorrekturen: `docker build -t NAME .` (Kontext!), verirrter Backtick, REX-Ray-Hinweis.',
+  ],
+}

@@ -16,6 +16,7 @@ import { AuthPipeline, PkiChain, TlsMatrix } from './Security'
 import { CertHealth, CsrFlow, KubeconfigMap } from './Certs'
 import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
 import { ImgPull, SecCtx, NetPol } from './Wsec'
+import { DockerLayers, VolPersist, PvcBind, ScDynamic } from './Storage'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -218,6 +219,10 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'authz-modes': return <AuthzModes />
     case 'sa-tokens': return <SaTokens />
     case 'img-pull': return <ImgPull />
+    case 'docker-layers': return <DockerLayers />
+    case 'vol-persist': return <VolPersist />
+    case 'pvc-bind': return <PvcBind />
+    case 'sc-dynamic': return <ScDynamic />
     case 'sec-ctx': return <SecCtx />
     case 'netpol-flow': return <NetPol />
     case 'cert-health': return <CertHealth />
