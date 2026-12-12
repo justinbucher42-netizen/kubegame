@@ -6,11 +6,12 @@ import type { Hooks } from './ops'
 import { asMap, asList, str, parseYaml } from './sched'
 import { b64enc, b64dec } from './config'
 import { ensureSec } from './pki'
+import { fsExec, dockerEnv, parseDockerMounts, type DMount } from './vol'
 
 type YM = Record<string, unknown>
 export type WSeed = NonNullable<LabSeed['wsec']>
 export interface NPol { name: string; ns: string; spec: YM; text: string; created: number }
-interface DCont { id: string; image: string; running: boolean; ctx: Ctx; cmd: string[]; name?: string }
+interface DCont { id: string; image: string; running: boolean; ctx: Ctx; cmd: string[]; name?: string; vm?: DMount[]; layer?: Record<string, string>; rm?: boolean }
 interface WX { seed: WSeed; nsLabels: Record<string, Record<string, string>>; pols: NPol[]; fails: Record<string, 'pull' | 'cfg'>; saPull: Record<string, string[]>; docker: DCont[]; dseq: number; logins: string[] }
 export const wx = (st: SimState): WX => {
   const s = ensureSec(st) as unknown as { w?: WX }
@@ -37,7 +38,7 @@ interface Ctx { uid: number; gid: number; groups: number[]; caps: Set<string>; p
 const imageBase = (img: string) => img.replace(/^[^/]*\.[^/]*\//, '').replace(/:[^/:]*$/, '').split('/').pop() ?? img
 const imageUser = (st: SimState, img: string) => wx(st).seed.imageUsers?.[imageBase(img)] ?? wx(st).seed.imageUsers?.[img] ?? 0
 const defCmd = (img: string) => imageBase(img) === 'nginx' ? ['nginx:', 'master', 'process', 'nginx', '-g', 'daemon', 'off;'] : ['sleep', '3600']
-function podCtx(st: SimState, p: SPod, cn?: string): Ctx {
+export function podCtx(st: SimState, p: SPod, cn?: string): Ctx {
   const raw = (p.spec?.raw ?? {}) as YM; const cs = asList(raw.containers as never).map(c => asMap(c as never) as YM)
   const c = (cn ? cs.find(x => str(x.name as never) === cn) : cs[0]) ?? {}
   const psc = asMap(raw.securityContext as never) as YM; const csc = asMap(c.securityContext as never) as YM; const cap = asMap(csc.capabilities as never) as YM
@@ -261,7 +262,7 @@ function describePol(st: SimState, p: NPol, h: Hooks): string {
 }
 
 // ---------- Docker (Arbeitsplatz) ----------
-const DFLAGS_VAL = ['--user', '-u', '--cap-add', '--cap-drop', '--name', '-e', '--env', '-p', '--publish', '-v', '--volume', '--entrypoint', '--hostname', '-h', '--memory', '-m', '--restart', '--security-opt', '--network']
+const DFLAGS_VAL = ['--user', '-u', '--cap-add', '--cap-drop', '--name', '-e', '--env', '-p', '--publish', '-v', '--volume', '--entrypoint', '--hostname', '-h', '--memory', '-m', '--restart', '--security-opt', '--network', '--mount', '--volume-driver']
 const DFLAGS_BOOL = ['-d', '--detach', '-i', '-t', '-it', '--rm', '--privileged', '--read-only', '--init']
 function dockerCmd(st: SimState, a: string[]): Result {
   const w = wx(st); const sub = a[1]
@@ -271,16 +272,29 @@ function dockerCmd(st: SimState, a: string[]): Result {
     if (ui < 0 || pi < 0) return { out: `Im Labor kann \`docker login\` nicht nachfragen – gib Zugangsdaten an: docker login ${host ?? 'HOST'} -u USER -p PASS`, err: true }
     const reg = w.seed.registries?.find(r => r.host === host); if (reg && (reg.user !== a[ui + 1] || reg.pass !== a[pi + 1])) return { out: `Error response from daemon: Get "https://${host}/v2/": unauthorized: incorrect username or password`, err: true }
     if (!w.logins.includes(host!)) w.logins.push(host!); return { out: 'Login Succeeded' } }
-  if (sub === 'ps') { const rows = [['CONTAINER ID', 'IMAGE', 'COMMAND', 'STATUS', 'NAMES'], ...w.docker.filter(d => d.running).map(d => [d.id.slice(0, 12), d.image, `"${d.cmd.join(' ')}"`, 'Up 1 second', d.name ?? 'quirky_ada'])]; const wd = rows[0].map((_, i) => Math.max(...rows.map(r => r[i].length))); return { out: rows.map(r => r.map((c, i) => c.padEnd(wd[i])).join('  ').trimEnd()).join('\n') } }
-  if (sub === 'exec') { const rest = a.slice(2).filter(x => !x.startsWith('-')); const d = w.docker.find(x => x.id.startsWith(rest[0]) || x.name === rest[0]); if (!d) return { out: `Error response from daemon: No such container: ${rest[0] ?? ''}`, err: true }; return inContainer(d.ctx, rest.slice(1)) ?? { out: `OCI runtime exec failed: exec failed: unable to start container process: exec: "${rest[1] ?? ''}": executable file not found in $PATH: unknown`, err: true } }
-  if (sub === 'rm' || sub === 'stop' || sub === 'kill') { const id = a.slice(2).filter(x => !x.startsWith('-'))[0]; w.docker = w.docker.filter(d => !(d.id.startsWith(id) || d.name === id)); return { out: id ?? '' } }
+  if (sub === 'ps') { const rows = [['CONTAINER ID', 'IMAGE', 'COMMAND', 'STATUS', 'NAMES'], ...w.docker.filter(d => d.running || a.includes('-a') || a.includes('--all')).map(d => [d.id.slice(0, 12), d.image, `"${d.cmd.join(' ')}"`, d.running ? 'Up 1 second' : 'Exited (137) 1 second ago', d.name ?? 'quirky_ada'])]; const wd = rows[0].map((_, i) => Math.max(...rows.map(r => r[i].length))); return { out: rows.map(r => r.map((c, i) => c.padEnd(wd[i])).join('  ').trimEnd()).join('\n') } }
+  if (sub === 'exec') { const ci = a.findIndex((x, i) => i >= 2 && !x.startsWith('-') && !['-u', '-w', '-e', '--user', '--workdir', '--env'].includes(a[i - 1])); const rest = ci < 0 ? [] : a.slice(ci); const d = w.docker.find(x => x.id.startsWith(rest[0]) || x.name === rest[0]); if (!d) return { out: `Error response from daemon: No such container: ${rest[0] ?? ''}`, err: true }
+    if (!d.running) return { out: `Error response from daemon: container ${d.id} is not running`, err: true }
+    const fr = fsExec(dockerEnv(st, d.layer ??= {}, d.vm ?? [], d.ctx.ro), rest.slice(1)); if (fr) return fr
+    return inContainer(d.ctx, rest.slice(1)) ?? { out: `OCI runtime exec failed: exec failed: unable to start container process: exec: "${rest[1] ?? ''}": executable file not found in $PATH: unknown`, err: true } }
+  if (sub === 'rm' || sub === 'stop' || sub === 'kill') {
+    const ids = a.slice(2).filter(x => !x.startsWith('-')); const force = a.includes('-f') || a.includes('--force'); const outs: string[] = []
+    for (const id of ids) {
+      const d = w.docker.find(x => x.id.startsWith(id) || x.name === id); if (!d) return { out: `Error response from daemon: No such container: ${id}`, err: true }
+      if (sub === 'rm') { if (d.running && !force) return { out: `Error response from daemon: You cannot remove a running container ${d.id}. Stop the container before attempting removal or force remove`, err: true }; w.docker = w.docker.filter(x => x !== d) }
+      else { d.running = false; if (d.rm) w.docker = w.docker.filter(x => x !== d) }
+      outs.push(id)
+    }
+    return { out: outs.join('\n') }
+  }
+  if (sub === 'start') { const d = w.docker.find(x => x.id.startsWith(a[2] ?? '#') || x.name === a[2]); if (!d) return { out: `Error response from daemon: No such container: ${a[2] ?? ''}`, err: true }; d.running = true; return { out: a[2] } }
   if (sub !== 'run') return { out: `docker ${sub ?? ''}: Im Labor werden nur \`docker login|run|ps|exec|stop\` unterstützt.`, err: true }
-  let i = 2; const o = { user: undefined as string | undefined, add: [] as string[], drop: [] as string[], priv: false, ro: false, detach: false, name: undefined as string | undefined, rm: false }
+  let i = 2; const vspecs: string[] = []; let vdriver: string | undefined; const o = { user: undefined as string | undefined, add: [] as string[], drop: [] as string[], priv: false, ro: false, detach: false, name: undefined as string | undefined, rm: false }
   for (; i < a.length; i++) {
     const x = a[i]; if (!x.startsWith('-')) break
     const [k, ev] = x.includes('=') ? [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)] : [x, undefined]
     if (DFLAGS_BOOL.includes(k)) { if (k === '--privileged') o.priv = true; if (k === '--read-only') o.ro = true; if (k === '-d' || k === '--detach') o.detach = true; if (k === '--rm') o.rm = true; continue }
-    if (DFLAGS_VAL.includes(k)) { const v = ev ?? a[++i]; if (v === undefined) return { out: `flag needs an argument: ${k}\nSee 'docker run --help'.`, err: true }; if (k === '--user' || k === '-u') o.user = v; if (k === '--cap-add') o.add.push(v); if (k === '--cap-drop') o.drop.push(v); if (k === '--name') o.name = v; continue }
+    if (DFLAGS_VAL.includes(k)) { const v = ev ?? a[++i]; if (v === undefined) return { out: `flag needs an argument: ${k}\nSee 'docker run --help'.`, err: true }; if (k === '--user' || k === '-u') o.user = v; if (k === '--cap-add') o.add.push(v); if (k === '--cap-drop') o.drop.push(v); if (k === '--name') o.name = v; if (k === '-v' || k === '--volume' || k === '--mount') vspecs.push(v); if (k === '--volume-driver') vdriver = v; continue }
     return { out: `unknown flag: ${k}\nSee 'docker run --help'.`, err: true }
   }
   const image = a[i]; if (!image) return { out: `"docker run" requires at least 1 argument.\nSee 'docker run --help'.`, err: true }
@@ -290,17 +304,19 @@ function dockerCmd(st: SimState, a: string[]): Result {
   const cmd = a.slice(i + 1); const uidTxt = o.user?.split(':')[0]; if (uidTxt !== undefined && !/^\d+$/.test(uidTxt) && !['root', 'nobody', 'daemon'].includes(uidTxt)) return { out: `docker: Error response from daemon: unable to find user ${uidTxt}: no matching entries in passwd file.`, err: true }
   const uid = uidTxt === undefined ? imageUser(st, image) : /^\d+$/.test(uidTxt) ? Number(uidTxt) : uidTxt === 'root' ? 0 : 65534
   const ctx: Ctx = { uid, gid: o.user?.includes(':') ? Number(o.user.split(':')[1]) || 0 : 0, groups: [0], caps: effectiveCaps(undefined, o.add, o.drop, o.priv), priv: o.priv, ro: o.ro, mounts: [], ape: !o.priv, argv: cmd.length ? cmd : defCmd(image), image, host: 'ab12cd34' }
-  const first = o.detach ? undefined : inContainer(ctx, cmd)
+  const pm = parseDockerMounts(st, vspecs, vdriver); if (pm.err) return { out: pm.err, err: true }
+  const first = o.detach || pm.mounts.length ? undefined : inContainer(ctx, cmd)
   const pull = w.docker.every(d => d.image !== image) ? `Unable to find image '${fullImage(image)}' locally\n${fullImage(image)}: Pulling from library/${imageBase(image)}\nStatus: Downloaded newer image for ${fullImage(image)}\n` : ''
   if (first) return { out: pull + first.out, err: first.err }
-  const id = hex(); w.docker.push({ id, image, running: true, ctx, cmd: ctx.argv, name: o.name })
+  const id = hex(); if (o.name && w.docker.some(d => d.name === o.name)) return { out: `docker: Error response from daemon: Conflict. The container name "/${o.name}" is already in use by container "${w.docker.find(d => d.name === o.name)!.id}". You have to remove (or rename) that container to be able to reuse that name.`, err: true }
+  w.docker.push({ id, image, running: true, ctx, cmd: ctx.argv, name: o.name, vm: pm.mounts, layer: {}, rm: o.rm })
   return { out: o.detach ? pull + id : `${pull}(Container „${ctx.argv.join(' ')}“ läuft im Vordergrund – im Labor mit -d starten und per \`docker exec ID …\` untersuchen)` }
 }
 
 // ---------- Befehle ----------
 export function wsecCmd(st: SimState, line: string, args: string[], h: Hooks): Result | null {
   const a = args.length ? args : words(line)
-  if (a[0] === 'docker' && !st.host) return dockerCmd(st, a)
+  if (a[0] === 'docker' && !st.host) return dockerCmd(st, words(line))
   if (a[0] !== 'kubectl') return null
   const w = wx(st); const ns = nsOf(a, st)
   const pos = a.slice(1).filter((x, i, l) => !x.startsWith('-') && !(i > 0 && ['-n', '--namespace', '-o', '--output', '-p', '--patch', '-c', '--container'].includes(l[i - 1])))

@@ -103,6 +103,11 @@ export type LabGoal =
   | { t: 'regsecret'; name: string; ns?: string; server?: string; user?: string }
   | { t: 'nslabel'; ns: string; key: string; value: string }
   | { t: 'podup'; name: string; ns?: string; absent?: boolean }
+  | { t: 'pv'; name: string; phase?: 'Available' | 'Bound' | 'Released' | 'Failed' | 'Terminating'; reclaim?: 'Retain' | 'Delete' | 'Recycle'; claim?: string; absent?: boolean }
+  | { t: 'pvc'; name: string; ns?: string; phase?: 'Pending' | 'Bound' | 'Terminating'; vol?: string; sc?: string; cap?: string; absent?: boolean }
+  | { t: 'sc'; name: string; default?: boolean; expand?: boolean; bind?: 'Immediate' | 'WaitForFirstConsumer'; absent?: boolean }
+  | { t: 'dvol'; name: string; absent?: boolean }
+  | { t: 'vfile'; store: string; path: string; ns?: string; has?: string; absent?: boolean }
   | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
   | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; valid?: boolean; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
   | { t: 'deploy'; name: string; image?: string; replicas?: number; ns?: string }
@@ -189,6 +194,7 @@ export interface LabSeed {
   /** Sektor 12: Zertifikats-Szenarien (Gültigkeit in Tagen je Zertifikat, falsche CA, fehlendes SAN, defekter Signer) */
   pki?: { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
   /** Sektor 14: private Registries, externe Hosts, Netzwerk-Plugin (`flannel` erzwingt NetworkPolicies nicht), Standardbenutzer von Images */
+  vol?: { provisioners?: string[]; nodeDirs?: Record<string, string[]>; nodeFiles?: Record<string, Record<string, string>>; apply?: string[]; dvolumes?: { name: string; files?: Record<string, string> }[]; plugins?: string[] }
   wsec?: { cni?: 'calico' | 'flannel'; registries?: { host: string; user: string; pass: string }[]; externals?: { name?: string; ip: string; ports: number[] }[]; imageUsers?: Record<string, number> }
   pdbs?: { name: string; ns?: string; selector: Record<string, string>; minAvailable?: string | number; maxUnavailable?: string | number }[]
   /** Cluster ohne Scheduler: Pods ohne nodeName bleiben Pending */
