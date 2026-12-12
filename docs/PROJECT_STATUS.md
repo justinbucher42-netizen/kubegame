@@ -19,13 +19,14 @@ Letzte Aktualisierung: laufend (siehe Git-Log). Branch: `claude/nifty-dirac-1t06
 | 12 | Identität & TLS II (Zertifikate erstellen, prüfen, Certificates API, kubeconfig) | ✅ 4 Missionen + Boss SIEGELMEISTER KRONOS (6 Phasen: Lab, Lab, Choice, Diagnose, YAML, Lab); Simulator `core/certs.ts` + `core/kcfg.ts` + PKI-Szenarien (19 Unit-Tests); Diagramme `sims/Certs.tsx` (`cert-health`, `csr-flow`, `kubeconfig-map`); E2E `zone.mjs 12`, Regression `zone.mjs 11` grün, visuell geprüft (`e2e/visual12.mjs`, Desktop + Mobil) |
 | 13 | Autorisierung (API-Gruppen, Autorisierungsmodi, RBAC, ClusterRoles, ServiceAccounts) | ✅ 5 Missionen + Boss TORHÜTER HEIMDALL (6 Phasen: Lab, Lab, Diagnose, YAML, Lab, Choice); Simulator `core/apigroups.ts` + `core/rbac.ts` + Modulkette in `core/auth.ts` (21 Unit-Tests); Diagramme `sims/Authz.tsx` (`api-groups`, `rbac-scope`, `authz-modes`, `sa-tokens`); E2E `zone.mjs 13` und Regression `zone.mjs 12` grün; Sichtprüfung Desktop/Mobil (`e2e/visual13.mjs`). |
 | 14 | Workload-Sicherheit (Image-Registries, Container-Sicherheit, SecurityContext, NetworkPolicies) | ✅ 5 Missionen + Boss WALL-WÄCHTER BASTION (6 Phasen: Lab, Lab, Diagnose, YAML, Lab, Order); Simulator `core/wsec.ts` (19 Unit-Tests inkl. Diagramm); Diagramme `sims/Wsec.tsx` (`img-pull`, `sec-ctx`, `netpol-flow`); E2E `zone.mjs 14`, Regression `zone.mjs 13` grün; Sichtprüfung Desktop/Mobil (`e2e/visual14.mjs`). |
-| 15–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
+| 15 | Storage (Docker-Storage, CSI, Volumes, PV, PVC, StorageClass) | ✅ 5 Missionen + Boss DATEN-GOLEM ARCHIVAR-9 (6 Phasen: Lab, Diagnose, YAML, Lab, Lab, Order); Simulator `core/vol.ts` (17 Unit-Tests); Diagramme `sims/Storage.tsx` (`docker-layers`, `vol-persist`, `pvc-bind`, `sc-dynamic`); Quellen 7.1+7.2 und 7.3+7.4 per `alsoSources` gebündelt; E2E `zone.mjs 15` grün (Regression 14 siehe unten); Sichtprüfung `e2e/visual15.mjs`. |
+| 16–18 | siehe `docs/CONTENT_MAP.md` | ⬜ offen |
 
 ## Vorgehen je Sektor
 Quellseiten lesen (Textauszüge: `scratchpad/txt`, ggf. neu von smcgown.com laden) → `src/content/zNN/` (Missionen `mNN.ts`, `boss.ts`, `index.ts`) → Eintrag in `src/content/index.ts` → ggf. Simulator-/Diagramm-Erweiterung → Vitest → E2E (`e2e/zoneN.mjs`) → Commit/Push → diese Datei aktualisieren.
 
 ## Nächster Schritt
-Sektor 15 laut `docs/CONTENT_MAP.md` (z15). Sektoren 15–18 sind noch versiegelt.
+Sektor 16 laut `docs/CONTENT_MAP.md` (z16, Quellen 8.1–8.8). Sektoren 16–18 sind noch versiegelt.
 E2E gegen Snapshot (Hot-Reload-sicher, nie zwei Läufe gleichzeitig auf einem Port): `scripts/e2e-snap.sh e2e/<skript>`.
 Integrationstest nach Sektor 12 grün: `zone.mjs 12 --full` (Sektoren 1–12 durchgespielt, Persistenz 53 Missionen, keine Konsolenfehler) und `review.mjs` (SRS, Export/Import/Reset). Dabei gefunden und behoben: Klassifizierungs-Texte in m-11-4 (`ca.crt` war Teilstring von `etcd/ca.crt`, flaky). Nächster Integrationstest nach Sektor 14.
 Integrationstest nach Sektor 14 grün: `zone.mjs 14 --full` (Sektoren 1–14 durchgespielt, 763 s, keine Konsolenfehler) und `review.mjs` (SRS, Export/Import/Reset). Dabei gefunden und behoben: Classify-Texte in m-13-4 (`roles` war Teilstring von `clusterroles`). Nächster Integrationstest nach Sektor 18 bzw. bei größeren Änderungen am Kern.

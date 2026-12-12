@@ -134,3 +134,12 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Vereinfachungen**: Mini-docker ohne `build`; SCTP, NodePort, port-forward nicht modelliert; ipBlock gegen Pod-IPs vereinfacht; seccomp, SELinux/AppArmor und Pod Security Admission nicht modelliert; Netzwerk-Plugin nur als Schalter calico/flannel.
 - Tests: `simwsec.test.ts` (16), `wsecdiagram.test.ts` (3).
 
+
+## Sektor 15: Storage (`core/vol.ts`)
+- **Zustand**: `vx(st)` (Seed `LabSeed.vol`: `provisioners`, `nodeDirs`, `nodeFiles`, `apply`, `dvolumes`, `plugins`). Dateisystem-Kern `fsExec` (sh -c, echo/cat/ls/touch/mkdir/rm/cp/df/shuf, `kill 1` = Container-Neustart) für Pods und Docker-Container; Container-Schicht, emptyDir, hostPath, PV-Pfade sind getrennt gespeichert.
+- **Docker**: `-v`/`--mount` (volume, bind, tmpfs), `docker volume create/ls/inspect/rm`, `docker plugin install`, `--volume-driver`, `docker rm/stop/start`.
+- **Kubernetes**: PV/PVC/StorageClass-Validierung, Bindung (kleinstes passendes PV, Modi, Klasse, Selector, claimRef), Reclaim (Retain→Released, Delete, Recycle), PVC-Schutz (Terminating), Default-Klasse, `storageClassName: ""`, WaitForFirstConsumer, Erweiterung, hostPath-`type`-Prüfung, Multi-Attach (RWO), RWOP; `kubectl get/describe/delete/patch pv|pvc|sc`.
+- **Ziele** (`LabGoal`): `pv`, `pvc`, `sc`, `dvol`, `vfile`. **Diagramme** (`sims/Storage.tsx`): `docker-layers`, `vol-persist`, `pvc-bind`, `sc-dynamic`.
+- **Mission↔Quelle**: `Mission.alsoSources` bündelt kurze Folgeseiten (7.2, 7.3) in einer Mission; `missionForSource` berücksichtigt sie.
+- **Vereinfachungen**: Cloud-Provisioner (EBS u. ä.) nicht real; In-Tree-Cloud-Volumes bleiben in ContainerCreating; Snapshots, Topologie/Zonen, Block-Volumes nur validiert, nicht simuliert.
+- Tests: `simvol.test.ts` (17), `storagediagram.test.ts` (4).

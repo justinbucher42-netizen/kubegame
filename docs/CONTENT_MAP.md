@@ -146,13 +146,13 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [7.1](https://smcgown.com/blog/kubernetes/7-1-storage-in-docker/) | Storage in Docker | Grundlagen | ●●○○○ | Layer, Copy-on-Write, Volumes, Bind Mounts, Storage-Treiber | Layers, Volumes, Bind Mounts | 1.2 |
-| ⬜ | [7.2](https://smcgown.com/blog/kubernetes/7-2-volume-driver-plugins/) | Volume-Treiber | Grundlagen | ●●○○○ | Volume-Plugins | Volume Driver | 7.1 |
-| ⬜ | [7.3](https://smcgown.com/blog/kubernetes/7-3-container-storage-interface-csi/) | Container Storage Interface | Fortgeschritten | ●●●○○ | CSI als Standard für Storage-Anbieter | CSI | 7.2, 1.2 |
-| ⬜ | [7.4](https://smcgown.com/blog/kubernetes/7-4-volumes/) | Volumes in Kubernetes | Grundlagen | ●●○○○ | hostPath, EBS und weitere | volumes, volumeMounts | 7.1, 1.9 |
-| ⬜ | [7.5](https://smcgown.com/blog/kubernetes/7-5-persistent-volumes/) | PersistentVolumes | Fortgeschritten | ●●●○○ | Zentral verwalteter Speicher | PV, accessModes | 7.4 |
-| ⬜ | [7.6](https://smcgown.com/blog/kubernetes/7-6-persistent-volume-claims/) | PersistentVolumeClaims | Fortgeschritten | ●●●○○ | Binding, Nutzung im Pod, Löschen | PVC, Binding, persistentVolumeReclaimPolicy | 7.5 |
-| ⬜ | [7.7](https://smcgown.com/blog/kubernetes/7-7-storage-class/) | StorageClasses | Produktion | ●●●○○ | Dynamische Bereitstellung | StorageClass, Dynamic Provisioning | 7.6 |
+| ✅ | [7.1](https://smcgown.com/blog/kubernetes/7-1-storage-in-docker/) | Storage in Docker | Grundlagen | ●●○○○ | Layer, Copy-on-Write, Volumes, Bind Mounts, Storage-Treiber | Layers, Volumes, Bind Mounts | 1.2 |
+| ✅ | [7.2](https://smcgown.com/blog/kubernetes/7-2-volume-driver-plugins/) | Volume-Treiber | Grundlagen | ●●○○○ | Volume-Plugins | Volume Driver | 7.1 |
+| ✅ | [7.3](https://smcgown.com/blog/kubernetes/7-3-container-storage-interface-csi/) | Container Storage Interface | Fortgeschritten | ●●●○○ | CSI als Standard für Storage-Anbieter | CSI | 7.2, 1.2 |
+| ✅ | [7.4](https://smcgown.com/blog/kubernetes/7-4-volumes/) | Volumes in Kubernetes | Grundlagen | ●●○○○ | hostPath, EBS und weitere | volumes, volumeMounts | 7.1, 1.9 |
+| ✅ | [7.5](https://smcgown.com/blog/kubernetes/7-5-persistent-volumes/) | PersistentVolumes | Fortgeschritten | ●●●○○ | Zentral verwalteter Speicher | PV, accessModes | 7.4 |
+| ✅ | [7.6](https://smcgown.com/blog/kubernetes/7-6-persistent-volume-claims/) | PersistentVolumeClaims | Fortgeschritten | ●●●○○ | Binding, Nutzung im Pod, Löschen | PVC, Binding, persistentVolumeReclaimPolicy | 7.5 |
+| ✅ | [7.7](https://smcgown.com/blog/kubernetes/7-7-storage-class/) | StorageClasses | Produktion | ●●●○○ | Dynamische Bereitstellung | StorageClass, Dynamic Provisioning | 7.6 |
 
 ## Sektor 16 · Netzwerk-Grundlagen – Switching, DNS, Namespaces, CNI
 
