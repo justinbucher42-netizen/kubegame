@@ -18,6 +18,7 @@ import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
 import { ImgPull, SecCtx, NetPol } from './Wsec'
 import { DockerLayers, VolPersist, PvcBind, ScDynamic } from './Storage'
 import { NetRoute, NsBridge, DnsFlow, DockerNet } from './Net'
+import { ClusterSize, HaControlPlane, RaftQuorum } from './Ha'
 import { CniNode, SvcRules, K8sDns, IngressRoute } from './Knet'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
@@ -230,6 +231,9 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'svc-rules': return <SvcRules />
     case 'k8s-dns': return <K8sDns />
     case 'ingress-route': return <IngressRoute />
+    case 'cluster-size': return <ClusterSize />
+    case 'ha-cp': return <HaControlPlane />
+    case 'raft-quorum': return <RaftQuorum />
     case 'ns-bridge': return <NsBridge />
     case 'dns-flow': return <DnsFlow />
     case 'docker-net': return <DockerNet />

@@ -13,6 +13,7 @@ import { ensureSec } from './pki'
 import { kubeconfigCmd, kcGoal } from './kcfg'
 import { wsecCmd, wsecGoal, wsecTick, wsecInit, netpolApply } from './wsec'
 import { netInit, netCmd, netGoal } from './net'
+import { haInit, haCmd, haTick, haGate, haGoal } from './ha'
 import { knetInit, knetCmd, knetTick, knetGoal, knetCurl, ingressApply, serviceApply, setKnetEmit } from './knet'
 import { volCmd, volGoal, volTick, volInit, volObjectOp, volGate, volPlace, podVolCheck, setVolEmit } from './vol'
 import { rbacCmd, rbacGoal, saApply, saSecretHook } from './rbac'
@@ -94,6 +95,7 @@ export function newSim(seed: LabSeed = {}): SimState {
   if (seed.vol) volInit(st, seed.vol)
   if (seed.net) netInit(st, seed.net)
   if (seed.knet) knetInit(st, seed.knet)
+  if (seed.ha) haInit(st, seed.ha)
   if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
   for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -895,7 +897,7 @@ function runPipeInner(st: SimState, segs: string[]): Result {
 }
 const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L: cfgLookup(st) }), table, age }
 /** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
-function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); wsecTick(st, emit); volTick(st); knetTick(st); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
+function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); wsecTick(st, emit); volTick(st); knetTick(st); haTick(st); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
 export function run(st: SimState, raw: string, piped = false): Result {
   { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); secWatch(st); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
   if (!piped) { st.t += 9; advance(st) }
@@ -916,6 +918,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     if (args[1] === 'tunnel') return { out: '✅  Tunnel erfolgreich gestartet – LoadBalancer-Services erhalten nun eine EXTERNAL-IP (minikube-Eigenheit; in der Cloud übernimmt das der Cloud Controller).' }
     return { out: 'Dieser minikube-Befehl ist im Simulator nicht verfügbar.', err: true }
   }
+  { const hc = haCmd(st, line, args, H); if (hc) return hc }
   if (args[0] === 'ssh') {
     const n = st.nodes.find(n => n.name === args[1])
     if (!n) return { out: `ssh: Could not resolve hostname ${args[1] ?? ''}: Name or service not known`, err: true }
@@ -942,6 +945,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
   if (args[0] === 'curl') return curl(st, args.slice(1))
   if (args[0] !== 'kubectl') return { out: `${args[0]}: Befehl nicht verfügbar. In diesem Labor nutzt du kubectl (und curl).`, err: true }
   { const g = apiGate(st); if (g) return g }
+  { const g = haGate(st); if (g) return g }
   const cmd = args[1]; const rest = args.slice(2)
   const nsFlag = flagVal(rest, 'namespace') ?? (rest.includes('-n') ? rest[rest.indexOf('-n') + 1] : undefined)
   const all = rest.includes('-A') || rest.includes('--all-namespaces')
@@ -1573,6 +1577,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
     case 'netpol': case 'net': case 'secctx': case 'regsecret': case 'nslabel': case 'podup': return wsecGoal(st, g) ?? false
     case 'nping': case 'nconn': case 'nres': case 'nfwd': case 'nns': case 'nroute': case 'nrule': case 'nif': case 'ncont': case 'nlisten': case 'ncontping': return netGoal(st, g) ?? false
+    case 'hetcd': case 'hsvc': case 'hlease': case 'hlb': case 'hapi': case 'hvm': case 'hkube': case 'hkv': return haGoal(st, g) ?? false
     case 'kcni': case 'kdns': case 'kcore': case 'king': case 'kreq': case 'kmode': return knetGoal(st, g) ?? false
     case 'pv': case 'pvc': case 'sc': case 'dvol': case 'vfile': return volGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false

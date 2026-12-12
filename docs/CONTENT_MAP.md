@@ -183,8 +183,8 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [9.1](https://smcgown.com/blog/kubernetes/9-1-design-a-kubernetes-cluster/) | Cluster entwerfen | Produktion | ●●●○○ | Zweck, Größe, Hosting | Design | 1.1 |
-| ⬜ | [9.2](https://smcgown.com/blog/kubernetes/9-2-k8s-hosting-infrastructure/) | Hosting-Infrastruktur | Grundlagen | ●●○○○ | Lokal vs. Cloud; Turnkey vs. Hosted | Turnkey, Hosted | 9.1 |
-| ⬜ | [9.3](https://smcgown.com/blog/kubernetes/9-3-high-availability/) | High Availability | Produktion | ●●●●○ | Mehrere Control-Plane-Knoten, Load Balancer | HA | 1.4, 1.5, 1.6 |
-| ⬜ | [9.4](https://smcgown.com/blog/kubernetes/9-4-etcd-in-high-availability/) | etcd in HA | Produktion | ●●●●○ | Raft, Quorum, ungerade Clustergrößen | Quorum, Leader | 1.3, 9.3 |
-| ⬜ | [10.1](https://smcgown.com/blog/kubernetes/10-1-kubeadm-vagrant-deployment/) | Cluster-Lab mit Vagrant | Grundlagen | ●●○○○ | VMs für kubeadm-Übungen bereitstellen | Vagrant, libvirt | 1.19 |
+| ✅ | [9.1](https://smcgown.com/blog/kubernetes/9-1-design-a-kubernetes-cluster/) | Cluster entwerfen | Produktion | ●●●○○ | Zweck, Größe, Hosting | Design | 1.1 |
+| ✅ | [9.2](https://smcgown.com/blog/kubernetes/9-2-k8s-hosting-infrastructure/) | Hosting-Infrastruktur | Grundlagen | ●●○○○ | Lokal vs. Cloud; Turnkey vs. Hosted | Turnkey, Hosted | 9.1 |
+| ✅ | [9.3](https://smcgown.com/blog/kubernetes/9-3-high-availability/) | High Availability | Produktion | ●●●●○ | Mehrere Control-Plane-Knoten, Load Balancer | HA | 1.4, 1.5, 1.6 |
+| ✅ | [9.4](https://smcgown.com/blog/kubernetes/9-4-etcd-in-high-availability/) | etcd in HA | Produktion | ●●●●○ | Raft, Quorum, ungerade Clustergrößen | Quorum, Leader | 1.3, 9.3 |
+| ✅ | [10.1](https://smcgown.com/blog/kubernetes/10-1-kubeadm-vagrant-deployment/) | Cluster-Lab mit Vagrant | Grundlagen | ●●○○○ | VMs für kubeadm-Übungen bereitstellen | Vagrant, libvirt | 1.19 |

@@ -161,3 +161,12 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Ziele**: `kcni`, `kdns`, `kcore`, `king`, `kreq`, `kmode`. **Diagramme** (`sims/Knet.tsx`): `cni-node`, `svc-rules`, `k8s-dns`, `ingress-route`.
 - **Vereinfachungen**: Service-YAML nur erster Port; kein echtes userspace-Proxy-Modell; Ingress-Controller nur als NodePort 30080.
 - Tests: `simknet.test.ts` (7), `knetdiagram.test.ts` (4).
+
+## Sektor 18: Hochverfügbarkeit (`core/ha.ts`)
+- **Zustand**: `ensureSec(st).h`; `LabSeed.ha = {members, lb, etcdServers, vagrant, down, stopped}`. Mitglieder haben Rollen (etcd/api/cm/sch) und Laufzeitflags (`run`). Hooks in `kubesim.ts`: `haInit`, `haCmd` (vor `ssh`), `haGate` (neben `apiGate`), `haTick`, Goals `hetcd|hsvc|hlease|hlb|hapi|hvm|hkube|hkv`.
+- **Raft**: Quorum ⌊n/2⌋+1; Leader = erstes laufendes Mitglied, Term steigt beim Wechsel; ohne Quorum kein `etcdctl put/get`, `kubectl` → Timeout.
+- **Control Plane**: HAProxy-Konfiguration und `kube-apiserver.service` sind editierbare Textdateien (`cat`, `sed -i`, `echo >>`); Änderungen wirken erst nach `systemctl restart`. Leases (`kubectl get lease -n kube-system`) wechseln nach 15 s ohne Leader.
+- **Hosts ohne Kubernetes-Node** (lb01, externe etcd-Knoten) werden per `ssh` betreten; dort sind nur systemctl/etcdctl/cat/sed/echo/curl verfügbar.
+- **Vagrant**: `vagrant status|up|halt|ssh|destroy -f`, `virsh list --all`; steuert VM-Zustand (und Node-Bereitschaft).
+- **Vereinfachungen**: kein TLS bei etcdctl, kein Netzwerkpartitions-Modell (nur Zählung), Leader-Wahl deterministisch, Load Balancer wählt reihum.
+- Tests: `simha.test.ts` (6), `hadiagram.test.ts` (3).
