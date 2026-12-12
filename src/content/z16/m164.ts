@@ -1,0 +1,238 @@
+import type { Mission } from '../../core/types'
+import { names } from './shared'
+import type { NetSeed } from './shared'
+
+const DOCK: NetSeed = { hosts: {
+  dh: { docker: true, ifaces: [{ name: 'eth0', ip: '192.168.1.10/24', seg: 'lan' }] },
+  ext: { ifaces: [{ name: 'eth0', ip: '192.168.1.3/24', seg: 'lan' }] },
+} }
+const CNI: NetSeed = { hosts: { dh: { docker: true, cni: { name: 'mynet', bridge: 'cni0', subnet: '10.22.0.0/16', ipMasq: true }, ifaces: [{ name: 'eth0', ip: '192.168.1.10/24', seg: 'lan' }] } } }
+
+export const m164: Mission = {
+  id: 'm-16-4', zoneId: 'z16', order: 4, title: 'Docker-Netzwerk & CNI', sourceId: '8.5', alsoSources: ['8.6'], difficulty: 3, minutes: 50,
+  alert: 'BACKBONE · Docker macht aus Namespaces, veth-Paaren und Bridges ein Ein-Zeilen-Kommando. Und CNI macht daraus einen Standard.',
+  briefing: 'Docker bietet drei Netzwerkmodi: **none**, **host** und **bridge**. Der Standard **bridge** baut genau das, was du in Mission 3 gebaut hast – Namespace, veth, Bridge `docker0`, NAT. Damit nicht jede Runtime ihr eigenes Skript schreibt, gibt es den Standard **CNI**.',
+  concepts: [
+    { id: 'dn.modes', title: 'none, host, bridge', skill: 'networking', summary: '`--network none`: nur Loopback, komplett isoliert. `--network host`: teilt den Netz-Stack des Hosts (kein Isolationsgewinn; zwei Prozesse können nicht denselben Port belegen). `bridge` (Standard): privates Netz `172.17.0.0/16`, jeder Container bekommt eine eigene IP.' },
+    { id: 'dn.bridge', title: 'docker0 & veth', skill: 'networking', summary: 'Docker legt beim Installieren die Bridge `docker0` (`172.17.0.1`) an („bridge“ in `docker network ls`). Pro Container: ein Namespace, ein veth-Paar (ein Ende an `docker0`, ein Ende `eth0` im Container), eine IP aus `172.17.0.0/16`, Default-Route über `172.17.0.1`.' },
+    { id: 'dn.port', title: 'Port-Mapping (-p)', skill: 'networking', summary: 'Standardmäßig erreichen nur der Host und andere Container die Container-IP. `-p 8080:80` veröffentlicht den Port: Docker trägt in der `DOCKER`-Kette der `nat`-Tabelle eine DNAT-Regel ein (`8080 → 172.17.0.3:80`). Sichtbar mit `iptables -nvL -t nat`.' },
+    { id: 'cni.std', title: 'CNI: Container Network Interface', skill: 'networking', summary: 'Ein Standard: Die Runtime **erstellt den Namespace**, nennt das Netz (JSON-Konfiguration) und ruft das Plug-in bei **ADD** (Container startet) und **DEL** (Container endet) auf. Plug-ins müssen `add`, `del`, `check` können, IPs vergeben und im definierten Format antworten.' },
+    { id: 'cni.cnm', title: 'CNI-Plug-ins & Docker (CNM)', skill: 'networking', summary: 'Plug-ins: bridge, vlan, ipvlan, macvlan; IPAM: host-local, dhcp; Drittanbieter: Weave, Flannel, Cilium, Calico, VMware NSX, Infoblox. **Docker nutzt CNM**, nicht CNI – `docker run --network=cni-bridge` geht nicht. Umweg: Container mit `--network none` starten, dann das Plug-in selbst aufrufen (so macht es Kubernetes).' },
+  ],
+  theory: [
+    {
+      title: 'Drei Modi', level: 'basics',
+      blocks: [
+        { t: 'compare', head: ['Modus', 'Befehl', 'Wirkung'], rows: [['none', '`docker run --network none nginx`', 'Container hat nur `lo`; weder von außen noch nach außen erreichbar'], ['host', '`docker run --network host nginx`', 'Kein Namespace-Gewinn: Port 80 im Container ist Port 80 des Hosts; ein zweiter Container auf Port 80 scheitert'], ['bridge', '`docker run nginx`', 'Privates Netz 172.17.0.0/16, eigene IP je Container; von außen nur über Port-Mapping']] },
+        { t: 'diagram', id: 'docker-net', caption: 'Alle vier Varianten im Simulator: Container-IP, Zugriff vom Host, Zugriff von außen, iptables-Regeln.' },
+        { t: 'callout', kind: 'pitfall', title: 'host-Netz und Ports', md: 'Mit `--network host` konkurrieren Container und Host-Prozesse um **dieselben Ports**. Der zweite nginx auf Port 80 bricht mit „address already in use“ ab.' },
+      ],
+    },
+    {
+      title: 'Wie Docker die Bridge aufbaut', level: 'advanced',
+      blocks: [
+        { t: 'steps', title: 'docker run (bridge) in fünf Schritten', steps: [
+          { title: '1 · Namespace', md: 'Docker erzeugt einen Netzwerk-Namespace (unter `/var/run/docker/netns/<id>`; mit `ip netns` nur sichtbar, wenn man ihn nach `/var/run/netns` verlinkt).' },
+          { title: '2 · veth-Paar', md: 'Ein Ende (`vethXXXX`) am Host an `docker0`, das andere als `eth0` im Container.' },
+          { title: '3 · IP-Adresse', md: 'Aus `172.17.0.0/16`, z. B. `172.17.0.3`; Default-Route über `172.17.0.1`.' },
+          { title: '4 · NAT', md: '`MASQUERADE` für `172.17.0.0/16` nach außen.' },
+          { title: '5 · Mapping (optional)', md: 'Mit `-p 8080:80` eine DNAT-Regel in der Kette `DOCKER`.' },
+        ] },
+        { t: 'code', lang: 'bash', code: 'docker run -d --name web -p 8080:80 nginx\niptables -nvL -t nat | grep DNAT\n# DNAT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:8080 to:172.17.0.2:80', caption: 'Port-Mapping = DNAT' },
+        { t: 'callout', kind: 'source', title: 'Anmerkungen zur Quelle', md: 'Die DNAT-Regel im Text lautet `--to-destination 80` bzw. `--dport 8080` **ohne `-p tcp`** – so ist sie ungültig (`--dport` verlangt ein Protokoll, `--to-destination` eine IP). Docker nutzt `-p tcp --dport 8080 … --to-destination 172.17.0.3:80`. „Internet-Interface bei Port 80“ meint `eth0`. Dass das Bridge-Interface „down“ sei, gilt nur, solange kein Container läuft.' },
+      ],
+    },
+    {
+      title: 'CNI: ein Standard für Netzwerk-Plug-ins', level: 'production',
+      blocks: [
+        { t: 'text', md: 'Jede Container-Runtime (Docker, rkt, Mesos, Kubernetes) löst dasselbe Problem: Namespace → Kabel → Bridge → IP → NAT. Statt es jeweils neu zu schreiben, gibt es das **Container Network Interface**: Ein **Plug-in** ist ein Programm (z. B. `bridge`), das die Runtime mit den Befehlen `ADD`, `DEL` (und `CHECK`) aufruft.' },
+        { t: 'compare', head: ['Aufgabe', 'Container-Runtime', 'Plug-in'], rows: [['Namespace anlegen', '✓', ''], ['Netz wählen (JSON-Konfiguration)', '✓', ''], ['Plug-in bei Start (ADD) / Ende (DEL) aufrufen', '✓', ''], ['veth, Bridge, IP, Routen, Ergebnis-JSON', '', '✓']] },
+        { t: 'code', lang: 'bash', code: 'docker run -d --name web --network none nginx\nbridge add web /var/run/netns/web     # Plug-in "bridge", ADD' },
+        { t: 'callout', kind: 'internal', title: 'CNM vs. CNI', md: 'Docker hat sein eigenes Modell (**CNM**, Container Network Model) und kennt CNI nicht. Kubernetes arbeitet deshalb so: Container ohne Netz (`none`) starten, dann das CNI-Plug-in aufrufen. Genau das bildest du unten nach.' },
+        { t: 'callout', kind: 'source', title: 'Hinweis zur Quelle', md: 'Der Befehl `bridge add <cid> <namespace-path>` ist in der Quelle als **Veranschaulichung** gemeint. Echte CNI-Plug-ins werden über Umgebungsvariablen (`CNI_COMMAND`, `CNI_CONTAINERID`, `CNI_NETNS`, `CNI_IFNAME`) und eine JSON-Konfiguration auf stdin aufgerufen. Im Simulator genügt `bridge add <container> <netns-pfad>` mit der konfigurierten Bridge `cni0` (`10.22.0.0/16`).' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm164-c1', kind: 'lab', concepts: ['dn.modes'],
+      prompt: '**Drei Container, drei Netze.** Starte auf `dh` `nginx` als `c-none` (`--network none`), `c-host` (`--network host`) und `c-bridge` (Standard). Sieh dir `docker network ls` an.',
+      seed: { nodes: names(DOCK), net: DOCK },
+      goals: [
+        { text: '`c-none` läuft im Modus none', goal: { t: 'ncont', host: 'dh', name: 'c-none', mode: 'none' } },
+        { text: '`c-host` läuft im Modus host', goal: { t: 'ncont', host: 'dh', name: 'c-host', mode: 'host' } },
+        { text: '`c-bridge` läuft im Modus bridge', goal: { t: 'ncont', host: 'dh', name: 'c-bridge', mode: 'bridge' } },
+        { text: 'Netzwerke aufgelistet', goal: { t: 'ran', re: '^docker network ls' } },
+      ],
+      solution: ['ssh dh', 'docker run -d --name c-none --network none nginx', 'docker run -d --name c-host --network host nginx', 'docker run -d --name c-bridge nginx', 'docker network ls', 'docker ps'],
+      hint: '`docker run -d --name NAME --network MODE nginx`.',
+      explain: 'Die drei Standardnetze heißen `none`, `host` und `bridge` – im Host-Netz ist der Container **kein** isolierter Namespace mehr.',
+    },
+    {
+      id: 'm164-c2', kind: 'lab', concepts: ['dn.bridge', 'dn.modes'],
+      prompt: '**Die Container-IP.** Starte `nginx` als `web` im Bridge-Netz, finde mit `docker inspect web` die IP und rufe vom Host `curl <IP>:80` ab. Schau mit `ip addr` in den Container (`docker exec web ip addr`).',
+      seed: { nodes: names(DOCK), net: DOCK },
+      goals: [
+        { text: 'Container `web` im Bridge-Netz', goal: { t: 'ncont', host: 'dh', name: 'web', mode: 'bridge' } },
+        { text: 'Host erreicht den Container', goal: { t: 'nconn', from: 'dh', to: '172.17.0.2', port: 80 } },
+        { text: 'IP per `docker inspect` gelesen', goal: { t: 'ran', re: '^docker inspect web' } },
+        { text: 'Von außen NICHT erreichbar (kein -p)', goal: { t: 'nconn', from: 'ext', to: '192.168.1.10', port: 80, ok: false } },
+      ],
+      solution: ['ssh dh', 'docker run -d --name web nginx', 'docker inspect web', 'curl 172.17.0.2:80', 'docker exec web ip addr'],
+      hint: '`docker run -d --name web nginx`, dann `docker inspect web`.',
+      explain: 'Im Bridge-Netz ist der Container für den Host (und andere Container) erreichbar, für das LAN aber unsichtbar.',
+    },
+    {
+      id: 'm164-c3', kind: 'lab', concepts: ['dn.port'],
+      prompt: '**Port veröffentlichen.** `ext` (192.168.1.3) soll `http://192.168.1.10:8080` aufrufen können. Starte `web` so, dass Host-Port 8080 auf Container-Port 80 zeigt, und sieh dir die NAT-Regel an.',
+      seed: { nodes: names(DOCK), net: DOCK },
+      goals: [
+        { text: 'DNAT-Regel für Port 8080', goal: { t: 'nrule', host: 'dh', action: 'DNAT', dport: 8080 } },
+        { text: '`ext` erreicht 192.168.1.10:8080', goal: { t: 'nconn', from: 'ext', to: '192.168.1.10', port: 8080 } },
+        { text: 'Regel angesehen', goal: { t: 'ran', re: '^iptables (-nvL|-t nat -L|-L).*' } },
+      ],
+      solution: ['ssh dh', 'docker run -d --name web -p 8080:80 nginx', 'iptables -nvL -t nat', 'exit', 'ssh ext', 'curl 192.168.1.10:8080'],
+      hint: '`docker run -d --name web -p 8080:80 nginx` und `iptables -nvL -t nat`.',
+      explain: '`-p HOST:CONTAINER` erzeugt eine DNAT-Regel in der Kette `DOCKER`: Ziel `172.17.0.2:80`.',
+    },
+    {
+      id: 'm164-c4', kind: 'lab', concepts: ['dn.modes', 'dn.port'],
+      prompt: '**Zwei nginx, ein Host.** `h1` soll im Host-Netz auf Port 80 laufen. Ein zweiter nginx `h2` kollidiert dort – starte ihn stattdessen im Bridge-Netz und veröffentliche Port 8081 → 80. `ext` soll beide erreichen (`:80` und `:8081`).',
+      seed: { nodes: names(DOCK), net: DOCK },
+      goals: [
+        { text: '`h1` läuft im Host-Netz', goal: { t: 'ncont', host: 'dh', name: 'h1', mode: 'host' } },
+        { text: '`h2` läuft im Bridge-Netz', goal: { t: 'ncont', host: 'dh', name: 'h2', mode: 'bridge' } },
+        { text: '`ext` erreicht Port 80 (h1)', goal: { t: 'nconn', from: 'ext', to: '192.168.1.10', port: 80 } },
+        { text: '`ext` erreicht Port 8081 (h2)', goal: { t: 'nconn', from: 'ext', to: '192.168.1.10', port: 8081 } },
+      ],
+      solution: ['ssh dh', 'docker run -d --name h1 --network host nginx', 'docker run -d --name h2 --network host nginx', 'docker rm -f h2', 'docker run -d --name h2 -p 8081:80 nginx', 'docker ps', 'exit', 'ssh ext', 'curl 192.168.1.10:80', 'curl 192.168.1.10:8081'],
+      hint: 'Zweiter Container: bridge + `-p 8081:80`.',
+      explain: 'Im Host-Netz teilen sich alle Prozesse die Ports. Das Bridge-Netz mit Mapping löst den Konflikt.',
+    },
+    {
+      id: 'm164-c5', kind: 'lab', concepts: ['cni.std', 'cni.cnm'],
+      prompt: '**CNI von Hand (so macht es Kubernetes).** Docker kennt CNI nicht. Starte `nginx` als `web` mit `--network none` und rufe dann das Plug-in auf: `bridge add web /var/run/netns/web`. Danach soll `web` das Gateway `10.22.0.1` (Bridge `cni0`) erreichen.',
+      seed: { nodes: names(CNI), net: CNI },
+      goals: [
+        { text: '`web` läuft ohne Docker-Netz', goal: { t: 'ncont', host: 'dh', name: 'web', mode: 'none' } },
+        { text: 'Plug-in aufgerufen', goal: { t: 'ran', re: '^bridge add web ' } },
+        { text: '`web` erreicht 10.22.0.1', goal: { t: 'ncontping', host: 'dh', name: 'web', to: '10.22.0.1' } },
+      ],
+      solution: ['ssh dh', 'docker run -d --name web --network none nginx', 'docker exec web ip addr', 'bridge add web /var/run/netns/web', 'docker exec web ip addr', 'docker exec web ping -c 1 10.22.0.1'],
+      hint: 'Erst `--network none`, dann `bridge add web /var/run/netns/web`.',
+      explain: 'Runtime: Namespace anlegen + Plug-in-ADD aufrufen. Das Plug-in baut veth, Bridge, IP und Route – genau wie du es von Hand getan hast.',
+    },
+    {
+      id: 'm164-c6', kind: 'terminal', concepts: ['dn.port', 'dn.modes'],
+      prompt: 'Starte einen nginx-Container im Hintergrund namens `web`, der Host-Port 8080 auf Container-Port 80 abbildet.',
+      accept: ['^docker run (-d )?(--name web )?(-d )?-p 8080:80 (--name web )?nginx$', '^docker run -d --name web -p 8080:80 nginx$', '^docker run -p 8080:80 -d --name web nginx$'], example: 'docker run -d --name web -p 8080:80 nginx',
+      output: '3f7a9c1b2d4e',
+      near: [{ re: 'docker run .*-p 80:8080', msg: 'Reihenfolge: `-p HOST:CONTAINER`. Port 8080 des **Hosts** nach Port 80 des Containers.' }],
+      hint: '`docker run -d --name web -p HOST:CONTAINER IMAGE`.',
+      explain: 'Hostport zuerst, Containerport danach.',
+    },
+    {
+      id: 'm164-c7', kind: 'terminal', concepts: ['dn.port', 'dn.bridge'],
+      prompt: 'Zeige die NAT-Regeln des Hosts, um die Docker-Weiterleitungen zu sehen.',
+      accept: ['^iptables -nvL -t nat$', '^iptables -t nat -nvL$', '^iptables -t nat -L( -n)?$', '^iptables -L -t nat( -n)?$'], example: 'iptables -nvL -t nat',
+      output: 'Chain DOCKER (2 references)\ntarget  prot opt source      destination\nDNAT    tcp  --  0.0.0.0/0   0.0.0.0/0     tcp dpt:8080 to:172.17.0.3:80',
+      hint: 'Tabelle `-t nat`, Auflisten `-L`.',
+      explain: 'In der Kette `DOCKER` steht die DNAT-Regel mit der Container-IP als Ziel.',
+    },
+    {
+      id: 'm164-c8', kind: 'classify', concepts: ['dn.modes', 'dn.bridge'],
+      prompt: 'Welcher Docker-Netzwerkmodus passt?',
+      categories: ['none', 'host', 'bridge'],
+      items: [
+        { text: 'Batch-Job ohne jede Netzwerkverbindung', cat: 0, why: 'Nur Loopback.' },
+        { text: 'Hochperformanter Agent, der direkt Host-Ports nutzt', cat: 1, why: 'Kein NAT, keine Isolation.' },
+        { text: 'Jeder Container bekommt eine IP aus 172.17.0.0/16', cat: 2, why: 'Standardnetz.' },
+        { text: 'Zwei Instanzen auf Port 80 sind nicht möglich', cat: 1, why: 'Prozesse teilen die Ports des Hosts.' },
+        { text: 'Standard bei `docker run nginx`', cat: 2, why: 'Ohne Angabe: bridge.' },
+        { text: 'Port-Mapping ist hier nötig, um den Dienst nach außen zu zeigen', cat: 2, why: 'Das private Netz ist von außen nicht erreichbar.' },
+      ],
+      hint: 'Isolation, geteilte Ports, private IP?',
+      explain: 'none = isoliert, host = geteilter Stack, bridge = privates Netz + NAT.',
+    },
+    {
+      id: 'm164-c9', kind: 'order', concepts: ['dn.bridge', 'cni.std'],
+      prompt: 'Bringe den Ablauf `docker run` (bridge) in die richtige Reihenfolge.',
+      items: ['Docker erstellt einen Netzwerk-Namespace', 'Docker erzeugt ein veth-Paar', 'Ein Ende hängt an `docker0`, das andere wird `eth0` im Container', 'Der Container bekommt eine IP aus 172.17.0.0/16 und eine Default-Route', 'Mit `-p` kommt eine DNAT-Regel hinzu'],
+      hint: 'Raum → Kabel → Anschlüsse → Adresse → Weiterleitung.',
+      explain: 'Das ist exakt der manuelle Ablauf aus Mission 3 – automatisiert.',
+    },
+    {
+      id: 'm164-c10', kind: 'classify', concepts: ['cni.std', 'cni.cnm'],
+      prompt: 'Wer macht was im CNI-Ablauf?',
+      categories: ['Container-Runtime', 'CNI-Plug-in'],
+      items: [
+        { text: 'Namespace für den Container anlegen', cat: 0, why: 'Voraussetzung laut CNI.' },
+        { text: 'Das richtige Netz anhand der JSON-Konfiguration bestimmen', cat: 0, why: 'Die Runtime kennt die Konfiguration.' },
+        { text: 'veth, Bridge und Routen einrichten', cat: 1, why: 'Plug-in-Arbeit.' },
+        { text: 'Eine IP-Adresse vergeben (z. B. host-local)', cat: 1, why: 'IPAM ist Plug-in-Aufgabe.' },
+        { text: 'Das Plug-in beim Start (ADD) und Beenden (DEL) aufrufen', cat: 0, why: 'Die Runtime steuert den Lebenszyklus.' },
+        { text: 'Das Ergebnis im festgelegten Format melden', cat: 1, why: 'Standardisiertes Antwortformat.' },
+      ],
+      hint: 'Runtime = wann und wo; Plug-in = wie.',
+      explain: 'CNI trennt Verantwortung: Die Runtime ruft auf, das Plug-in konfiguriert.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm164-q1', kind: 'choice', concepts: ['dn.modes'],
+      prompt: 'Warum scheitert ein zweiter `docker run --network host nginx` auf demselben Host?',
+      options: [
+        { text: 'Im Host-Netz teilen sich beide den Netz-Stack – Port 80 ist schon belegt.', why: '' },
+        { text: 'Docker erlaubt nur einen Host-Netz-Container pro Image.', why: 'Das Image spielt keine Rolle.' },
+        { text: 'Der Bridge `docker0` ist voll.', why: 'Mit host wird die Bridge nicht genutzt.' },
+        { text: 'Die IP 172.17.0.2 ist belegt.', why: 'Im Host-Netz gibt es keine Container-IP.' },
+      ],
+      correct: 0,
+      hint: 'Wem gehört der Port im Host-Netz?',
+      explain: 'Zwei Prozesse können nicht denselben Port auf demselben Stack belegen.',
+    },
+    {
+      id: 'm164-q2', kind: 'multi', concepts: ['cni.std', 'cni.cnm', 'dn.port'],
+      prompt: 'Welche Aussagen stimmen?',
+      options: [
+        { text: 'Docker nutzt CNM und kann CNI-Plug-ins nicht direkt als `--network` verwenden.', correct: true, why: 'Daher der Umweg über `--network none` + Plug-in-Aufruf.' },
+        { text: 'Calico, Weave und Flannel sind CNI-Plug-ins von Drittanbietern.', correct: true, why: 'Sie erfüllen den CNI-Standard.' },
+        { text: '`-p 8080:80` leitet Container-Port 8080 auf Host-Port 80.', correct: false, why: 'Umgekehrt: Host:Container.' },
+        { text: 'Die Runtime muss den Namespace vor dem Plug-in-Aufruf anlegen.', correct: true, why: 'Eine CNI-Anforderung.' },
+        { text: 'Ein CNI-Plug-in muss nur `add` unterstützen.', correct: false, why: '`add`, `del` und `check`.' },
+      ],
+      hint: 'CNM/CNI, Port-Reihenfolge.',
+      explain: 'CNI = Schnittstelle zwischen Runtime und Netz-Plug-in.',
+    },
+    {
+      id: 'm164-q3', kind: 'diagnose', concepts: ['dn.port', 'dn.bridge'],
+      prompt: 'Ein Entwickler: „Mein nginx läuft, `curl 172.17.0.2` auf dem Host geht, aber vom Laptop im LAN nicht.“',
+      scenario: 'Docker-Host `192.168.1.10`. Container `web` (172.17.0.2), gestartet mit `docker run -d --name web nginx`.',
+      needClues: 2,
+      commands: [
+        { label: 'docker ps', re: '^docker ps$', out: 'web  nginx  Up 2 minutes  (PORTS leer)', clue: true },
+        { label: 'iptables -t nat -L -n', re: '^iptables -t nat -L -n$', out: 'DOCKER-Kette: leer (keine DNAT-Regel)', clue: true },
+        { label: 'curl 172.17.0.2 (Host)', re: '^curl 172\\.17\\.0\\.2 \\(Host\\)$', out: '<h1>Welcome to nginx!</h1>' },
+        { label: 'cat /proc/sys/net/ipv4/ip_forward', re: '^cat /proc/sys/net/ipv4/ip_forward$', out: '1' },
+      ],
+      question: 'Was fehlt?',
+      options: [
+        { text: 'Ein Port-Mapping: `-p 8080:80` legt die DNAT-Regel an, über die das LAN den Dienst erreicht.', why: '' },
+        { text: 'IP-Forwarding auf dem Host.', why: 'Es steht auf 1.' },
+        { text: 'Eine Route auf dem Laptop zu 172.17.0.0/16.', why: 'Das würde das private Netz offenlegen; Port-Mapping ist der übliche Weg.' },
+        { text: '`--network host` ist verboten.', why: 'Es ist erlaubt (nur mit Portkonflikt-Risiko).' },
+      ],
+      correct: 0,
+      hint: 'PORTS-Spalte leer.',
+      explain: 'Ohne `-p` bleibt das Bridge-Netz privat.',
+    },
+  ],
+  reward: { xp: 600, credits: 170, item: 'Bridge-Siegel', lore: 'Docker verliert sein Geheimnis: unter der Haube nur Namespace, veth, Bridge und eine DNAT-Regel.' },
+  summary: [
+    'Docker-Modi: `none` (isoliert), `host` (geteilter Stack, Port-Konflikte), `bridge` (172.17.0.0/16, Standard).',
+    'Bridge-Modus: Namespace + veth-Paar + `docker0` + MASQUERADE; Zugriff von außen nur mit `-p HOST:CONTAINER` (DNAT in der Kette `DOCKER`).',
+    'CNI: Runtime legt Namespace an und ruft Plug-in bei ADD/DEL; Plug-in macht veth/Bridge/IP/Routen.',
+    'Docker nutzt CNM → CNI-Plug-ins nur über `--network none` + manuellen Aufruf (so arbeitet Kubernetes).',
+    'Quellkorrekturen: DNAT-Regel braucht `-p tcp` und `IP:Port`; `bridge add` ist eine Veranschaulichung.',
+  ],
+}

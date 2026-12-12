@@ -143,3 +143,11 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Mission↔Quelle**: `Mission.alsoSources` bündelt kurze Folgeseiten (7.2, 7.3) in einer Mission; `missionForSource` berücksichtigt sie.
 - **Vereinfachungen**: Cloud-Provisioner (EBS u. ä.) nicht real; In-Tree-Cloud-Volumes bleiben in ContainerCreating; Snapshots, Topologie/Zonen, Block-Volumes nur validiert, nicht simuliert.
 - Tests: `simvol.test.ts` (17), `storagediagram.test.ts` (4).
+
+## Sektor 16: Netzwerk (`core/net.ts`)
+- **Zustand**: `LabSeed.net` (`hosts` mit Interfaces/Segmenten, Routen, `fwd`, iptables-Regeln, Namespaces, `docker`, `cni`, `setup`-Befehle; `dns`-Server). Hosts/Namespaces werden über `ssh HOST` bzw. `ip netns exec`/`docker exec` angesprochen.
+- **Paketweg**: `walk`/`roundTrip` folgen Routen und L2-Domänen (Bridge/veth/Segmente), wenden DNAT (PREROUTING/DOCKER/OUTPUT), MASQUERADE/SNAT, FORWARD-/INPUT-Regeln und `ip_forward` an; Rückweg über die NAT-Kette.
+- **Befehle**: `ip addr|link|route|netns|-n`, `route`, `arp`, `ping`, `nc -zv`, `curl`, `ss`, `iptables`, `sysctl`, `nslookup|dig|host`, `docker run|ps|rm|stop|inspect|network|exec`, `coredns -conf`, CNI `bridge add|del`, `python3 -m http.server`.
+- **Ziele** (`LabGoal`): `nping`, `nconn`, `nres`, `nfwd`, `nns`, `nroute`, `nrule`, `nif`, `ncont`, `ncontping`, `nlisten`. **Diagramme** (`sims/Net.tsx`): `net-route`, `dns-flow`, `ns-bridge`, `docker-net`.
+- **Vereinfachungen**: kein IPv6, kein STP/VLAN, keine echten Ports außer TCP/ICMP; Docker-Netze nur `none|host|bridge`.
+- Tests: `simnet.test.ts` (10), `netdiagram.test.ts` (4).

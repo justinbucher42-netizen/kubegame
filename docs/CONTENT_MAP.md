@@ -158,14 +158,14 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [8.1](https://smcgown.com/blog/kubernetes/8-1-switching-and-routing/) | Switching & Routing | Grundlagen | ●●○○○ | Switch, Router, Gateway, Linux-Host als Router | Switch, Router, Gateway, ip route | – |
-| ⬜ | [8.2](https://smcgown.com/blog/kubernetes/8-2-dns/) | DNS | Grundlagen | ●●○○○ | Auflösung, /etc/hosts, Record-Typen, nslookup/dig | DNS, A/AAAA/CNAME | 8.1 |
-| ⬜ | [8.3](https://smcgown.com/blog/kubernetes/8-3-core-dns/) | CoreDNS (Grundlagen) | Grundlagen | ●●○○○ | CoreDNS als DNS-Server | CoreDNS, Corefile | 8.2 |
-| ⬜ | [8.4](https://smcgown.com/blog/kubernetes/8-4-network-namespaces/) | Network Namespaces | Fortgeschritten | ●●●●○ | ip netns, veth, Bridge, NAT, Port-Forwarding | netns, veth, bridge, NAT | 8.1 |
-| ⬜ | [8.5](https://smcgown.com/blog/kubernetes/8-5-docker-networking/) | Docker Networking | Fortgeschritten | ●●●○○ | none/host/bridge; Port-Mapping via iptables | none, host, bridge | 8.4 |
-| ⬜ | [8.6](https://smcgown.com/blog/kubernetes/8-6-container-network-interfaces/) | CNI | Fortgeschritten | ●●●○○ | Standardisiertes Container-Netzwerk | CNI Plugins | 8.4, 8.5 |
-| ⬜ | [8.7](https://smcgown.com/blog/kubernetes/8-7-cluster-networking/) | Cluster-Netzwerk | Grundlagen | ●●○○○ | Knoten-Anforderungen und Ports | Ports (6443, 10250, 2379 ...) | 1.1 |
-| ⬜ | [8.8](https://smcgown.com/blog/kubernetes/8-8-pod-networking/) | Pod-Netzwerk | Fortgeschritten | ●●●●○ | Bridge, veth, Routen; Automatisierung durch CNI | Pod-Netz-Modell | 8.4, 8.6 |
+| ✅ | [8.1](https://smcgown.com/blog/kubernetes/8-1-switching-and-routing/) | Switching & Routing | Grundlagen | ●●○○○ | Switch, Router, Gateway, Linux-Host als Router | Switch, Router, Gateway, ip route | – |
+| ✅ | [8.2](https://smcgown.com/blog/kubernetes/8-2-dns/) | DNS | Grundlagen | ●●○○○ | Auflösung, /etc/hosts, Record-Typen, nslookup/dig | DNS, A/AAAA/CNAME | 8.1 |
+| ✅ | [8.3](https://smcgown.com/blog/kubernetes/8-3-core-dns/) | CoreDNS (Grundlagen) | Grundlagen | ●●○○○ | CoreDNS als DNS-Server | CoreDNS, Corefile | 8.2 |
+| ✅ | [8.4](https://smcgown.com/blog/kubernetes/8-4-network-namespaces/) | Network Namespaces | Fortgeschritten | ●●●●○ | ip netns, veth, Bridge, NAT, Port-Forwarding | netns, veth, bridge, NAT | 8.1 |
+| ✅ | [8.5](https://smcgown.com/blog/kubernetes/8-5-docker-networking/) | Docker Networking | Fortgeschritten | ●●●○○ | none/host/bridge; Port-Mapping via iptables | none, host, bridge | 8.4 |
+| ✅ | [8.6](https://smcgown.com/blog/kubernetes/8-6-container-network-interfaces/) | CNI | Fortgeschritten | ●●●○○ | Standardisiertes Container-Netzwerk | CNI Plugins | 8.4, 8.5 |
+| ✅ | [8.7](https://smcgown.com/blog/kubernetes/8-7-cluster-networking/) | Cluster-Netzwerk | Grundlagen | ●●○○○ | Knoten-Anforderungen und Ports | Ports (6443, 10250, 2379 ...) | 1.1 |
+| ✅ | [8.8](https://smcgown.com/blog/kubernetes/8-8-pod-networking/) | Pod-Netzwerk | Fortgeschritten | ●●●●○ | Bridge, veth, Routen; Automatisierung durch CNI | Pod-Netz-Modell | 8.4, 8.6 |
 
 ## Sektor 17 · Cluster-Netzwerk – CNI, IPAM, Services, CoreDNS, Ingress
 

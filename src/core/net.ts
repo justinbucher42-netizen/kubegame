@@ -9,7 +9,7 @@ interface If { name: string; ip?: string; plen?: number; up: boolean; type: 'phy
 interface Rt { dst: string; via?: string; dev?: string }
 interface Rule { table: 'nat' | 'filter'; chain: string; proto?: string; src?: string; dst?: string; dport?: number; action: string; to?: string; oif?: string; oifNot?: boolean; raw: string }
 interface Ns { ifs: If[]; routes: Rt[]; fwd: boolean; rules: Rule[]; arp: Record<string, string> }
-interface Listen { ns: string; port: number; text: string }
+interface Listen { ns: string; port: number; text: string; cid?: string }
 interface Cont { id: string; name: string; image: string; ns: string; mode: string; running: boolean; ip?: string; ports: string[] }
 interface Cfg { hosts?: string; fall: boolean; forward?: string }
 interface Cni { name: string; bridge: string; subnet: string; masq: boolean; used: string[] }
@@ -118,7 +118,7 @@ function walk(n: NX, from: Loc, pkt0: Pkt): Walk {
 function roundTrip(n: NX, from: Loc, dst: string, dport?: number, proto = 'icmp'): { ok: boolean; why: string; fw: Walk; hops: number; filtered?: boolean } {
   const fw = walk(n, from, { proto, src: '', dst, dport })
   if (!fw.ok) return { ok: false, why: fw.reason ?? '', fw, hops: fw.hops }
-  let cur = fw.at!; let tgt = fw.pkt.src
+  let cur = fw.at!; let tgt = fw.pkt.src || fw.pkt.dst
   const rev = [...fw.nats].reverse()
   for (const nt of rev) { const r = walk(n, cur, { proto, src: fw.pkt.dst, dst: nt.now }); if (!r.ok) return { ok: false, why: 'Antwort kommt nicht zurück: ' + (r.reason ?? ''), fw, hops: fw.hops }; cur = r.at!; if (!getNs(n, cur)!.fwd) return { ok: false, why: 'Antwort kommt nicht zurück', fw, hops: fw.hops }; tgt = nt.orig }
   const back = walk(n, cur, { proto, src: fw.pkt.dst, dst: tgt })
@@ -340,7 +340,7 @@ function docker(n: NX, h: Host, a: string[]): Result {
     const c: Cont = { id, name, image: image.split(':')[0], ns: id.slice(0, 12), mode, running: true, ports: [] }
     if (mode === 'host') {
       if (h.listen.some(x => x.ns === '' && x.port === port)) { c.running = false; h.conts.push(c); return { out: `docker: Error response from daemon: driver failed programming external connectivity: listen tcp 0.0.0.0:${port}: bind: address already in use.\n${id}`, err: true } }
-      h.listen.push({ ns: '', port, text: `${c.image}: Welcome` }); h.conts.push(c); return { out: id }
+      h.listen.push({ ns: '', port, text: `${c.image}: Welcome`, cid: id }); h.conts.push(c); return { out: id }
     }
     const cn = newNs(); cn.ifs.push(mkIf(n, 'lo', 'lo', { ip: '127.0.0.1', plen: 8 })); h.ns[c.ns] = cn
     if (mode === 'bridge') {
@@ -356,7 +356,7 @@ function docker(n: NX, h: Host, a: string[]): Result {
   return { out: `docker ${a[1] ?? ''}: im Netzwerk-Labor nur run/ps/rm/stop/inspect/network/exec.`, err: true }
 }
 function destroyCont(n: NX, h: Host, c: Cont) {
-  const root = h.ns['']; root.ifs = root.ifs.filter(i => i.peer !== key({ h: h.name, n: c.ns }, 'eth0')); delete h.ns[c.ns]; h.listen = h.listen.filter(l => l.ns !== c.ns && !(c.mode === 'host' && l.ns === '' && l.text.startsWith(c.image)))
+  const root = h.ns['']; root.ifs = root.ifs.filter(i => i.peer !== key({ h: h.name, n: c.ns }, 'eth0')); delete h.ns[c.ns]; h.listen = h.listen.filter(l => l.ns !== c.ns && l.cid !== c.id)
   root.rules = root.rules.filter(r => !(r.chain === 'DOCKER' && r.to?.startsWith(c.ip + ':'))); void n
 }
 
@@ -369,7 +369,7 @@ export function netCmd(st: SimState, line: string, args: string[]): Result | nul
   const raw = line.trim(); const a = args.length ? args : words(raw)
   if (a[0] === 'coredns' || a[0] === './coredns') {
     const f = a[a.indexOf('-conf') + 1] ?? 'Corefile'; const file = st.files[f]; if (!file) return { out: `[ERROR] Failed to read Corefile: open ${f}: no such file or directory`, err: true }
-    const t = file.text; const hp = /hosts\s+(\S+)/.exec(t)?.[1]; const fw = /forward\s+\.\s+(\d+\.\d+\.\d+\.\d+)/.exec(t)?.[1]
+    const t = file.text.replace(/#.*$/gm, ''); const hp = /hosts\s+(\S+)/.exec(t)?.[1]; const fw = /forward\s+\.\s+(\d+\.\d+\.\d+\.\d+)/.exec(t)?.[1]
     if (!/^\.\s*\{/m.test(t) && !/\.:53\s*\{/m.test(t)) return { out: `[ERROR] Corefile: kein Server-Block "." { … } gefunden`, err: true }
     h.coredns = { hosts: hp, fall: /fallthrough/.test(t), forward: fw }; if (!h.listen.some(x => x.ns === '' && x.port === 53)) h.listen.push({ ns: '', port: 53, text: 'coredns' })
     return { out: '.:53\nCoreDNS-1.11.1\nlinux/amd64, go1.21' }
@@ -398,7 +398,7 @@ function exec(n: NX, h: Host, l: Loc, a: string[], raw: string): Result | null {
   if ((c === 'python3' || c === 'python') && a[1] === '-m' && a[2] === 'http.server') { const port = Number(a[3] ?? 8000); if (h.listen.some(x => x.ns === l.n && x.port === port)) return { out: 'OSError: [Errno 98] Address already in use', err: true }; h.listen.push({ ns: l.n, port, text: 'Directory listing for /' }); return { out: `Serving HTTP on 0.0.0.0 port ${port} (http://0.0.0.0:${port}/) ...` } }
   if (c === 'bridge' && (a[1] === 'add' || a[1] === 'del')) {
     const cn = h.cni; if (!cn) return { out: 'bridge: kein CNI-Plugin konfiguriert (/etc/cni/net.d fehlt)', err: true }
-    const id = a[2]; const nsn = (a[3] ?? '').split('/').pop() ?? ''; if (!id || !a[3]) return { out: 'bridge: usage: bridge add|del <container-id> <netns-path>', err: true }
+    const id = a[2]; const cont = h.conts.find(x => x.name === id || (id && x.id.startsWith(id))); const nsn = cont ? cont.ns : (a[3] ?? '').split('/').pop() ?? ''; if (!id || !a[3]) return { out: 'bridge: usage: bridge add|del <container-id> <netns-path>', err: true }
     if (!h.ns[nsn]) return { out: `{"code": 103, "msg": "failed to open netns \"${a[3]}\": no such file or directory"}`, err: true }
     const cx = h.ns[nsn]; const root = h.ns['']
     if (a[1] === 'del') { const e = cx.ifs.find(i => i.name === 'eth0'); if (e) { cn.used = cn.used.filter(x => x !== e.ip); cx.ifs = cx.ifs.filter(i => i !== e); cx.routes = []; if (e.peer) { const pn = e.peer.split('|')[2]; root.ifs = root.ifs.filter(i => i.name !== pn) } } return { out: '' } }
