@@ -64,6 +64,10 @@ function parseFile(f: NonNullable<LabSeed['files']>[string]): { name: string; im
   const r = /^\s*replicas:\s*(\d+)/m.exec(t)
   return { name, image, replicas: r ? Number(r[1]) : (t.includes('replicas') ? undefined : f.replicas) }
 }
+/** Zusätzliche Pod-Labels aus `spec.template.metadata.labels` (außer `app`, das der Simulator selbst setzt). */
+function tmplLabels(f: NonNullable<LabSeed['files']>[string]): Record<string, string> {
+  try { const m = asMap(asMap(asMap(asMap(parseYaml(f.text)).spec).template).metadata); return Object.fromEntries(Object.entries(asMap(m.labels as never)).filter(([k]) => k !== 'app').map(([k, v]) => [k, String(v)])) } catch { return {} }
+}
 function deploySpecOf(f: NonNullable<LabSeed['files']>[string]): PodSpec | undefined {
   try { const y = asMap(parseYaml(f.text)); const t = asMap(asMap(asMap(y.spec).template).spec); return Object.keys(t).length ? specFromYaml(t) : undefined } catch { return undefined }
 }
@@ -1148,7 +1152,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
       const same = before.image === ex.image && before.replicas === ex.replicas && before.strategy === JSON.stringify(ex.strategy ?? null)
       return { out: `${recordNote}${warn}deployment.apps/${pf.name} ${same ? 'unchanged' : 'configured'}` }
     }
-    st.deploys.push({ name: pf.name, ns: dns, image: pf.image, container: baseName(pf.image), replicas: pf.replicas ?? 1, labels: { app: pf.name }, created: st.t, applied: cmd === 'apply' || saveCfg ? { image: pf.image, replicas: pf.replicas } : undefined, spec: deploySpecOf(f), strategy: strat, cause: recordCause }); reconcile(st)
+    st.deploys.push({ name: pf.name, ns: dns, image: pf.image, container: baseName(pf.image), replicas: pf.replicas ?? 1, labels: { app: pf.name, ...tmplLabels(f) }, created: st.t, applied: cmd === 'apply' || saveCfg ? { image: pf.image, replicas: pf.replicas } : undefined, spec: deploySpecOf(f), strategy: strat, cause: recordCause }); reconcile(st)
     return { out: `${recordNote}deployment.apps/${pf.name} created` }
   }
   if (cmd === 'edit') return { out: 'kubectl edit öffnet einen Editor (vi/nano) mit dem Live-Objekt – im Browser-Labor nicht verfügbar. Nutze stattdessen `kubectl scale`/`kubectl set image` (imperativ) oder ändere die lokale Datei (`sed -i`) und wende sie an.', err: true }

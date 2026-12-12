@@ -179,6 +179,26 @@ const proxyLog = (st: SimState) => {
   return `I0101 10:00:01.000000       1 server_others.go:72] "Using ${prox} Proxier"\nI0101 10:00:01.100000       1 server.go:661] "Version: v1.29.0"\nI0101 10:00:01.200000       1 proxier.go:262] "Setting route_localnet=1 to allow node-ports on localhost; to change this either disable iptables.localhostNodePorts (--iptables-localhost-nodeports) or set nodePortAddresses (--nodeport-addresses) to filter loopback addresses"\n` + svcs(st).map(s => `I0101 10:00:02.000000       1 proxier.go:795] "Syncing ${prox} rules" service="${s.ns}/${s.name}" clusterIP="${s.clusterIP}" port=${s.port}`).join('\n')
 }
 
+const ipn = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+function weaveLog(st: SimState, p: SPod): string {
+  const nodes = st.nodes; const i = Math.max(0, nodes.findIndex(n => n.name === p.node)); const total = 2 ** 20; const part = Math.floor(total / nodes.length)
+  const base = (10 << 24) + (32 << 16); const lo = base + i * part; const hi = lo + part - 1
+  const mac = (n: number) => `7a:3f:${(n * 37 % 256).toString(16).padStart(2, '0')}:c1:0e:${(n * 91 % 256).toString(16).padStart(2, '0')}`
+  const T = '2024/01/01 10:00:'
+  return [
+    `INFO: ${T}00.000000 Command line options: map[conn-limit:200 datapath:datapath db-prefix:/weavedb/weave-net docker-bridge:docker0 expect-npc:true host-root:/host http-addr:127.0.0.1:6784 ipalloc-init:consensus=${nodes.length} ipalloc-range:10.32.0.0/12 name:${mac(i)} nickname:${p.node} no-dns:true port:6783]`,
+    `INFO: ${T}00.100000 weave  2.8.1`,
+    `INFO: ${T}00.300000 Bridge type is bridged_fastdp`,
+    `INFO: ${T}00.300000 Communication between peers is unencrypted.`,
+    `INFO: ${T}00.400000 Our name is ${mac(i)}(${p.node})`,
+    `INFO: ${T}00.400000 Launch detected - using supplied peer list: [${nodes.map(n => n.ip).join(' ')}]`,
+    `INFO: ${T}00.500000 [allocator ${mac(i)}] Initialising with persisted data`,
+    `INFO: ${T}01.000000 [allocator ${mac(i)}] Allocator (IPAM) range 10.32.0.0/12, ${nodes.length} Peers; dieser Node verwaltet ${ipn(lo)} – ${ipn(hi)} (${part} Adressen, vereinfachte Aufteilung)`,
+    ...nodes.filter(n => n.name !== p.node).map((n, j) => `INFO: ${T}0${2 + j}.000000 ->[${n.ip}:6783] attempting connection`),
+    `INFO: ${T}05.000000 Sniffing traffic on datapath (via ODP)`,
+  ].join('\n')
+}
+
 // ---------- Cluster-DNS ----------
 export interface CoreCfg { ok: boolean; err?: string; domain: string; kube: boolean; pods: 'disabled' | 'insecure' | 'verified'; forward: boolean }
 export function corefile(st: SimState): CoreCfg {
@@ -190,6 +210,7 @@ export function corefile(st: SimState): CoreCfg {
   const km = /^\s*kubernetes\s+([^\s{]+)/m.exec(text)
   const pm = /^\s*pods\s+(\w+)/m.exec(text)
   const unknown = text.split('\n').map(l => l.trim().split(/\s+/)[0]).filter(w => w && !['{', '}'].includes(w) && !/^(\.|[\w.-]+):\d+$/.test(w)).find(w => !['errors', 'health', 'ready', 'kubernetes', 'pods', 'fallthrough', 'ttl', 'prometheus', 'forward', 'max_concurrent', 'cache', 'loop', 'reload', 'loadbalance', 'lameduck', 'upstream', 'hosts', 'log', 'rewrite', 'template', 'file', 'endpoint_pod_names', 'transfer', 'to', 'denial', 'success', 'prefetch', 'policy', 'health_check', 'max_fails', 'expire', 'tls'].includes(w))
+  if (pm && !['disabled', 'insecure', 'verified'].includes(pm[1])) return { ok: false, err: `Corefile: Error during parsing: unknown pods mode '${pm[1]}'`, domain: km?.[1] ?? 'cluster.local', kube: !!km, pods: 'disabled', forward: false }
   if (unknown) return { ok: false, err: `Corefile:  Unknown directive '${unknown}'`, domain: km?.[1] ?? 'cluster.local', kube: !!km, pods: 'disabled', forward: false }
   return { ok: true, domain: km?.[1] ?? 'cluster.local', kube: !!km, pods: (pm?.[1] as CoreCfg['pods']) ?? 'disabled', forward: /^\s*forward\s/m.test(text) }
 }
@@ -356,6 +377,11 @@ export function knetCmd(st: SimState, line: string, a: string[], h: Hooks): Resu
   const li = w.findIndex(x => x === '-l' || x === '--selector'); const sel = li >= 0 ? w[li + 1] : w.find(x => x.startsWith('--selector='))?.slice(11)
   // logs von kube-proxy
   if (sub === 'logs' && (sel === 'k8s-app=kube-proxy' || /^kube-proxy-/.test(pos[1] ?? ''))) return { out: proxyLog(st) }
+  // Weave-Logs (vereinfachte Ausgabe)
+  if (sub === 'logs') {
+    const wp = st.pods.find(p => p.ds && CNI_DS.test(p.ds) && p.ns === ns && (pos[1] ? p.name === pos[1] : sel ? Object.entries(Object.fromEntries(sel.split(',').map(x => x.split('=')))).every(([k2, v2]) => p.labels[k2] === v2) : false))
+    if (wp) return { out: weaveLog(st, wp) }
+  }
   // Ingress
   const kind = (pos[1] ?? '').toLowerCase()
   if (['ingress', 'ingresses', 'ing'].includes(kind) || (pos[1] ?? '').startsWith('ingress.networking')) {
@@ -381,11 +407,16 @@ export function knetCmd(st: SimState, line: string, a: string[], h: Hooks): Resu
       return { out: h.table([[...(all ? ['NAMESPACE'] : []), 'NAME', 'READY', 'UP-TO-DATE', 'AVAILABLE', 'AGE'], [...(all ? ['kube-system'] : []), 'coredns', `${k.core}/${k.core}`, String(k.core), String(k.core), '2d']]) }
     }
     if (sub === 'get' && ['pods', 'pod', 'po'].includes(pos[1] ?? '') && sel === 'k8s-app=kube-dns') {
-      const rows = Array.from({ length: k.core }, (_, i) => ['coredns-5dd5756b68-' + ['x7k2p', 'q9m4z', 'b2c8d'][i % 3], '1/1', 'Running', '0', '2d'])
+      const bad = !corefile(st).ok
+      const rows = Array.from({ length: k.core }, (_, i) => ['coredns-5dd5756b68-' + ['x7k2p', 'q9m4z', 'b2c8d'][i % 3], bad ? '0/1' : '1/1', bad ? 'CrashLoopBackOff' : 'Running', bad ? '5' : '0', '2d'])
       return rows.length ? { out: h.table([['NAME', 'READY', 'STATUS', 'RESTARTS', 'AGE'], ...rows]) } : { out: 'No resources found in kube-system namespace.' }
     }
+    if (sub === 'logs' && (sel === 'k8s-app=kube-dns' || /^coredns-/.test(pos[1] ?? ''))) {
+      const cf = corefile(st)
+      return { out: cf.ok ? '.:53\n[INFO] plugin/reload: Running configuration SHA512 = 6a9d0f…\nCoreDNS-1.10.1\nlinux/amd64, go1.20' : `.:53\n[ERROR] Failed to start CoreDNS: ${cf.err}\nplugin/forward: no nameservers found`, err: !cf.ok }
+    }
     if (sub === 'get' && ['endpoints', 'ep'].includes(pos[1] ?? '') && pos[2] === 'kube-dns') {
-      const e = Array.from({ length: k.core }, (_, i) => `10.244.0.${2 + i}:53`).join(',')
+      const e = corefile(st).ok ? Array.from({ length: k.core }, (_, i) => `10.244.0.${2 + i}:53`).join(',') : ''
       return { out: h.table([['NAME', 'ENDPOINTS', 'AGE'], ['kube-dns', e || '<none>', '2d']]) }
     }
     if (sub === 'exec') {

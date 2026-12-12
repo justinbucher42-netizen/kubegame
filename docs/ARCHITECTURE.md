@@ -151,3 +151,13 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Ziele** (`LabGoal`): `nping`, `nconn`, `nres`, `nfwd`, `nns`, `nroute`, `nrule`, `nif`, `ncont`, `ncontping`, `nlisten`. **Diagramme** (`sims/Net.tsx`): `net-route`, `dns-flow`, `ns-bridge`, `docker-net`.
 - **Vereinfachungen**: kein IPv6, kein STP/VLAN, keine echten Ports außer TCP/ICMP; Docker-Netze nur `none|host|bridge`.
 - Tests: `simnet.test.ts` (10), `netdiagram.test.ts` (4).
+
+## Sektor 17: Cluster-Netzwerk (`core/knet.ts`)
+- **Zustand**: `ensureSec(st).k` mit `{seed, core, gated, ings}`; `LabSeed.knet = {cni?, cniConf?, proxyMode?, dns?, ingress?}`. Hooks in `kubesim.ts`: `knetInit`, `knetCmd` (nach `netCmd`), `knetTick` (in `advance`), `knetCurl`, objectOp-Kinds `Ingress`/`Service`.
+- **CNI-Gate**: Pods außerhalb von kube-system/DaemonSets bleiben ohne Plugin (DaemonSet weave-net/flannel/calico-node/cilium oder Seed) in `ContainerCreating` (Event `FailedCreatePodSandBox`); `/opt/cni/bin` und `/etc/cni/net.d` werden in `nodeFs` gespiegelt.
+- **kube-proxy**: `iptables -t nat -L/-S` (KUBE-SERVICES/SVC/SEP/NODEPORTS), `ipvsadm -Ln`, Logs; Weave-Logs mit IPAM-Range 10.32.0.0/12 (Pod-IPs bleiben aus Vereinfachungsgründen 10.244.x).
+- **DNS**: Corefile aus ConfigMap `coredns` (Parser mit Block-Scalaren in `sched.ts parseYaml`), `nslookup|host|cat /etc/resolv.conf|curl|wget` per `kubectl exec`, CoreDNS-Skalierung, CrashLoopBackOff bei Syntaxfehler, Timeout vs. NXDOMAIN.
+- **Ingress**: Validierung (apiVersion, pathType, Pfad, Backend), Longest-Match, defaultBackend, 404/503, `curl -H "Host: …"` gegen Node-IP+NodePort.
+- **Ziele**: `kcni`, `kdns`, `kcore`, `king`, `kreq`, `kmode`. **Diagramme** (`sims/Knet.tsx`): `cni-node`, `svc-rules`, `k8s-dns`, `ingress-route`.
+- **Vereinfachungen**: Service-YAML nur erster Port; kein echtes userspace-Proxy-Modell; Ingress-Controller nur als NodePort 30080.
+- Tests: `simknet.test.ts` (7), `knetdiagram.test.ts` (4).

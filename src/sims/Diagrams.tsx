@@ -18,6 +18,7 @@ import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
 import { ImgPull, SecCtx, NetPol } from './Wsec'
 import { DockerLayers, VolPersist, PvcBind, ScDynamic } from './Storage'
 import { NetRoute, NsBridge, DnsFlow, DockerNet } from './Net'
+import { CniNode, SvcRules, K8sDns, IngressRoute } from './Knet'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -225,6 +226,10 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'pvc-bind': return <PvcBind />
     case 'sc-dynamic': return <ScDynamic />
     case 'net-route': return <NetRoute />
+    case 'cni-node': return <CniNode />
+    case 'svc-rules': return <SvcRules />
+    case 'k8s-dns': return <K8sDns />
+    case 'ingress-route': return <IngressRoute />
     case 'ns-bridge': return <NsBridge />
     case 'dns-flow': return <DnsFlow />
     case 'docker-net': return <DockerNet />

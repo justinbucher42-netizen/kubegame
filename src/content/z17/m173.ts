@@ -1,0 +1,218 @@
+import type { Mission } from '../../core/types'
+import { NODES } from './shared'
+
+const REDIS_POD = [{ name: 'redis', image: 'redis', labels: { run: 'redis' } }]
+const WEBAPP = { name: 'webapp', image: 'nginx', replicas: 2, labels: { app: 'webapp' } }
+
+export const m173: Mission = {
+  id: 'm-17-3', zoneId: 'z17', order: 3, title: 'Service-Networking & kube-proxy', sourceId: '8.12', difficulty: 3, minutes: 50,
+  alert: 'MESH-KERN · Die Service-IP antwortet nicht – dabei gehört sie keinem Prozess. Wer biegt den Verkehr zu den Pods um?',
+  briefing: 'Ein **Service** hat eine IP und einen Namen, aber **keinen Prozess, kein Interface, keinen Namespace**. Seine Adresse ist reine **Regelsache**: Auf jedem Node setzt **kube-proxy** Weiterleitungsregeln (meist **iptables**), die Verkehr an die Service-IP zu den Pod-IPs umleiten.',
+  concepts: [
+    { id: 'svc.types', title: 'ClusterIP und NodePort', skill: 'networking', summary: 'Ein Service existiert **clusterweit**, nicht an einen Node gebunden. **ClusterIP**: nur aus dem Cluster erreichbar. **NodePort**: wie ClusterIP **plus** ein Port auf **allen** Nodes für externen Zugriff (30000–32767).' },
+    { id: 'svc.virtual', title: 'Services sind virtuell', skill: 'networking', summary: 'Hinter einer Service-IP lauscht **kein** Prozess; es gibt kein Interface. Die IP stammt aus `--service-cluster-ip-range` des API-Servers (z. B. `10.96.0.0/12`) und existiert nur als **Regel** auf den Nodes.' },
+    { id: 'svc.proxy', title: 'kube-proxy', skill: 'networking', summary: '**kube-proxy** läuft auf jedem Node, beobachtet den API-Server und legt bei neuen Services/Endpoints **Weiterleitungsregeln** an (und entfernt sie wieder). Der kubelet erzeugt Pods (und ruft CNI), kube-proxy kümmert sich um Services.' },
+    { id: 'svc.modes', title: 'Proxy-Modi', skill: 'networking', summary: '`--proxy-mode`: **iptables** (Standard), **ipvs** (Kernel-Lastverteilung, effizient bei vielen Services), **userspace** (Proxy-Prozess; veraltet). Ohne Angabe: iptables.' },
+    { id: 'svc.cidr', title: 'Getrennte IP-Bereiche', skill: 'networking', summary: 'Pod-Bereich (`--pod-network-cidr`, z. B. `10.244.0.0/16`) und Service-Bereich (`--service-cluster-ip-range`, z. B. `10.96.0.0/12`) dürfen sich **nicht überlappen** – sonst kann eine IP Pod **und** Service sein.' },
+    { id: 'svc.debug', title: 'Regeln und Logs prüfen', skill: 'networking', summary: '`iptables -t nat -L -n | grep SERVICENAME` zeigt die Regeln (kube-proxy kommentiert sie mit `namespace/service`). `kubectl logs -n kube-system -l k8s-app=kube-proxy` nennt den Modus. Kein `DNAT`-Ziel = Service ohne Endpoints.' },
+  ],
+  theory: [
+    {
+      title: 'Services: virtuell und clusterweit', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Pods sprechen selten direkt miteinander. Wer den orangen Pod erreichen will, geht über den **orangen Service**: Er bekommt eine **IP und einen Namen**. Der blaue Pod greift per IP oder Name zu – egal, auf welchem Node der orange Pod läuft.' },
+        { t: 'compare', head: ['Typ', 'Erreichbar aus …', 'Besonderheit'], rows: [['ClusterIP', 'dem Cluster', 'Standard; clusterweit, nicht an einen Node gebunden'], ['NodePort', 'Cluster + außen', 'zusätzlich ein Port (30000–32767) auf **allen** Nodes']] },
+        { t: 'callout', kind: 'internal', title: 'Pod vs. Service', md: 'Ein **Pod** hat Container, Namespace, Interface und IP. Ein **Service** hat nichts davon – nur eine IP aus dem Service-Bereich und **Regeln** auf den Nodes, die sie auf Pod-IPs abbilden. Pingen lässt sich die Service-IP deshalb meist nicht (nur die konfigurierten Ports werden weitergeleitet).' },
+        { t: 'diagram', id: 'svc-rules', caption: 'Der Weg der Regeln: Pods ein-/ausschalten, NodePort und IPVS-Modus wechseln – die Ausgabe stammt von den Regeln, die der Simulator aus dem Clusterzustand erzeugt.' },
+      ],
+    },
+    {
+      title: 'kube-proxy: Wer erzeugt die Regeln?', level: 'advanced',
+      blocks: [
+        { t: 'text', md: 'Auf jedem Node laufen **kubelet** (erzeugt Pods, ruft das CNI-Plug-in) und **kube-proxy**. Beide beobachten den API-Server. Entsteht ein Service, holt kube-proxy dessen IP und legt **Regeln auf jedem Node** an: Verkehr an `ServiceIP:Port` wird auf eine Pod-IP umgeleitet. Ändern sich Services oder Endpoints, aktualisiert kube-proxy die Regeln.' },
+        { t: 'code', lang: 'bash', code: 'kubectl expose pod redis --port=6379 --target-port=6379 --name=redis-service --type=ClusterIP\nkubectl get service redis-service\n# redis-service  ClusterIP  10.103.132.104  <none>  6379/TCP\n\n# auf einem Node:\niptables -t nat -L -n -v | grep redis-service' },
+        { t: 'text', md: '`--port` ist der Port des **Service**, `--target-port` der Port des **Pods**. Traffic an `10.103.132.104:6379` wird per **DNAT** auf `10.244.1.2:6379` umgeschrieben. Bei **NodePort** kommt eine Kette `KUBE-NODEPORTS` dazu: Verkehr an `NODE-IP:30xxx` geht denselben Weg.' },
+        { t: 'code', lang: 'text', code: 'Chain KUBE-SERVICES\nKUBE-SVC-…  tcp  --  0.0.0.0/0  10.103.132.104  /* default/redis-service cluster IP */ tcp dpt:6379\nChain KUBE-SVC-…\nKUBE-SEP-…  all  --  0.0.0.0/0  0.0.0.0/0  /* default/redis-service */\nChain KUBE-SEP-…\nDNAT  tcp  --  0.0.0.0/0  0.0.0.0/0  /* default/redis-service */ tcp to:10.244.1.2:6379' },
+        { t: 'callout', kind: 'debug', title: 'Kein DNAT = keine Endpoints', md: 'Zeigt die `KUBE-SVC-…`-Kette kein `KUBE-SEP-…`-Ziel, hat der Service keine passenden, bereiten Pods: Selector prüfen (`kubectl get endpoints`). kube-proxy-Logs: `kubectl logs -n kube-system -l k8s-app=kube-proxy`.' },
+      ],
+    },
+    {
+      title: 'Modi und Adressbereiche', level: 'production',
+      blocks: [
+        { t: 'compare', head: ['Modus', 'Funktionsweise', 'Hinweis'], rows: [['iptables', 'Regeln in der nat-Tabelle', 'Standard'], ['ipvs', 'Kernel-Lastverteilung (`ipvsadm -Ln`)', 'effizient bei sehr vielen Services'], ['userspace', 'Proxy-Prozess im Userland', 'veraltet']] },
+        { t: 'code', lang: 'bash', code: 'kube-proxy --proxy-mode [userspace | iptables | ipvs]' },
+        { t: 'text', md: 'Zwei Bereiche müssen **getrennt** sein: Pods z. B. `10.244.0.0/16` (`--pod-network-cidr`), Services z. B. `10.96.0.0/12` (`--service-cluster-ip-range`, `10.96.0.0`–`10.111.255.255`). Überlappen sie, kann eine Adresse zugleich Pod und Service sein.' },
+        { t: 'callout', kind: 'source', title: 'Einordnung zur Quelle', md: 'Die Quelle nennt drei Modi. **Nach meinem Kenntnisstand** wurde der **userspace**-Modus auf Linux in neueren Versionen entfernt (seit Kubernetes 1.26); aktuell sind iptables und ipvs üblich, in neuen Versionen kommt ein **nftables**-Modus hinzu. Prüfe die Dokumentation deiner Version. Außerdem: Die Quelle sagt, das Beispiel erreiche „`10.99.13.78:80`“ und später `10.103.132.104:6379` – es sind zwei verschiedene Beispiele, keine Fortsetzung. Die Bilder der Quelle tragen jeweils nur den Titel „Service Networking“.' },
+        { t: 'callout', kind: 'best', title: 'Pods ≠ Services ≠ Nodes', md: 'Drei getrennte Bereiche: **Node-Netz** (z. B. `192.168.x.x`), **Pod-Netz** (`10.244.0.0/16`), **Service-Netz** (`10.96.0.0/12`). Wer sie sauber trennt, vermeidet Routing- und Regelkonflikte.' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm173-c1', kind: 'lab', concepts: ['svc.debug', 'svc.proxy', 'svc.virtual'],
+      prompt: '**Redis-Service.** Der Pod `redis` (Label `run=redis`) lauscht auf 6379. Mache ihn im Cluster erreichbar (Service `redis-service`, Port und Zielport 6379), prüfe mit `kubectl get service redis-service` die Service-IP und suche per `ssh node01` mit `iptables -t nat -L -n | grep redis-service` die Regeln von kube-proxy.',
+      seed: { nodes: NODES, knet: { cni: 'bridge' }, barePods: REDIS_POD },
+      goals: [
+        { text: 'Service redis-service (6379 → 6379)', goal: { t: 'svc', name: 'redis-service', port: 6379, targetPort: 6379 } },
+        { text: 'Service hat einen Endpoint', goal: { t: 'endpoints', svc: 'redis-service', n: 1 } },
+        { text: 'kube-proxy-Regeln gelesen', goal: { t: 'ran', re: '^iptables -t nat -L .*\\| grep redis-service' } },
+      ],
+      solution: ['kubectl expose pod redis --port=6379 --target-port=6379 --name=redis-service', 'kubectl get service redis-service', 'ssh node01', 'iptables -t nat -L -n | grep redis-service'],
+      hint: '`kubectl expose pod redis …`; Regeln auf dem Node mit `iptables -t nat -L -n | grep …`.',
+      explain: 'Die Service-IP existiert nur als Regel: `KUBE-SERVICES` → `KUBE-SVC-…` → `KUBE-SEP-…` mit `DNAT … to:<Pod-IP>:6379`.',
+    },
+    {
+      id: 'm173-c2', kind: 'lab', concepts: ['svc.debug', 'svc.virtual'],
+      prompt: '**Service ohne Ziel.** `web-svc` hat eine ClusterIP, aber `kubectl get endpoints` ist leer und in der nat-Tabelle fehlt jedes DNAT-Ziel. Finde die Ursache (`kubectl describe svc web-svc`, Pod-Labels) und lege den Service so neu an, dass er die beiden `webapp`-Pods erreicht.',
+      seed: { nodes: NODES, knet: { cni: 'bridge' }, deployments: [WEBAPP], services: [{ name: 'web-svc', port: 80, selector: { app: 'web' } }] },
+      goals: [
+        { text: 'Ursache untersucht (`describe svc`)', goal: { t: 'ran', re: '^kubectl describe svc web-svc' } },
+        { text: 'web-svc hat 2 Endpoints', goal: { t: 'endpoints', svc: 'web-svc', n: 2 } },
+        { text: 'Regeln geprüft', goal: { t: 'ran', re: '^iptables -t nat -L' } },
+      ],
+      solution: ['kubectl describe svc web-svc', 'kubectl get pods --show-labels', 'kubectl delete svc web-svc', 'kubectl expose deployment webapp --name=web-svc --port=80', 'ssh node01', 'iptables -t nat -L -n | grep web-svc'],
+      hint: 'Selector `app=web` passt nicht zum Label `app=webapp`.',
+      explain: 'Ohne passende Pods keine Endpoints – und kube-proxy legt kein DNAT-Ziel an. Der Selector entscheidet.',
+    },
+    {
+      id: 'm173-c3', kind: 'lab', concepts: ['svc.types', 'svc.proxy'],
+      prompt: '**NodePort.** Mache das Deployment `webapp` über einen Service `web-np` (Typ **NodePort**, Port 80) auch von außen erreichbar. Prüfe auf `node01` die Kette `KUBE-NODEPORTS` und rufe die Seite über die Node-IP und den NodePort auf (`curl http://NODE-IP:NODEPORT`; IPs mit `kubectl get nodes -o wide`).',
+      seed: { nodes: NODES, knet: { cni: 'bridge' }, deployments: [WEBAPP] },
+      goals: [
+        { text: 'Service web-np (NodePort, Port 80)', goal: { t: 'svc', name: 'web-np', type: 'NodePort', port: 80 } },
+        { text: 'KUBE-NODEPORTS geprüft', goal: { t: 'ran', re: '^iptables -t nat -L KUBE-NODEPORTS' } },
+        { text: 'Von außen erreicht', goal: { t: 'ran', re: '^curl http://192\\.168\\.49\\.\\d+:\\d+' } },
+      ],
+      solution: ['kubectl expose deployment webapp --name=web-np --type=NodePort --port=80', 'kubectl get svc web-np', 'kubectl get nodes -o wide', 'ssh node01', 'iptables -t nat -L KUBE-NODEPORTS -n', 'exit', 'curl http://192.168.49.3:30008'],
+      hint: 'NodePort steht in `kubectl get svc` hinter dem Doppelpunkt (80:3xxxx).',
+      explain: 'Bei NodePort kommt zur ClusterIP-Regel eine Regel in `KUBE-NODEPORTS` hinzu – auf **allen** Nodes.',
+    },
+    {
+      id: 'm173-c4', kind: 'lab', concepts: ['svc.modes', 'svc.proxy'],
+      prompt: '**Proxy-Modus ermitteln.** Dieser Cluster nutzt nicht den Standard-Modus. Finde ihn in den kube-proxy-Logs (`kubectl logs -n kube-system -l k8s-app=kube-proxy`) und sieh dir auf `node01` die Weiterleitungstabelle an (`ipvsadm -Ln`).',
+      seed: { nodes: NODES, knet: { cni: 'bridge', proxyMode: 'ipvs' }, deployments: [WEBAPP], services: [{ name: 'web-svc', port: 80, selector: { app: 'webapp' } }] },
+      goals: [
+        { text: 'kube-proxy-Log gelesen', goal: { t: 'ran', re: '^kubectl logs -n kube-system -l k8s-app=kube-proxy' } },
+        { text: 'IPVS-Tabelle angesehen', goal: { t: 'ran', re: '^ipvsadm -Ln' } },
+      ],
+      solution: ['kubectl logs -n kube-system -l k8s-app=kube-proxy', 'ssh node01', 'ipvsadm -Ln', 'iptables -t nat -L KUBE-SERVICES -n'],
+      hint: 'Im Log steht „Using … Proxier“.',
+      explain: 'Im IPVS-Modus stehen die Weiterleitungsziele in der IPVS-Tabelle statt in vielen iptables-Ketten.',
+    },
+    {
+      id: 'm173-c5', kind: 'terminal', concepts: ['svc.debug'],
+      prompt: 'Du bist auf einem Node. Zeige alle nat-Regeln (numerisch, ohne Namensauflösung) und filtere auf den Service `redis-service`.',
+      accept: ['^iptables -t nat -L -n( -v)? \\| grep redis-service$', '^iptables -t nat -L( -v)? -n \\| grep redis-service$'], example: 'iptables -t nat -L -n | grep redis-service',
+      output: 'KUBE-SVC-AB12CD…  tcp  --  0.0.0.0/0  10.103.132.104  /* default/redis-service cluster IP */ tcp dpt:6379',
+      near: [{ re: 'iptables -L', msg: 'Service-Regeln stehen in der Tabelle **nat**: `-t nat`.' }, { re: 'grep', msg: 'Reihenfolge: `iptables -t nat -L -n | grep …`.' }],
+      hint: '`iptables -t nat -L -n | grep NAME`.',
+      explain: 'kube-proxy schreibt `namespace/service` als Kommentar in die Regeln – so findest du sie.',
+    },
+    {
+      id: 'm173-c6', kind: 'classify', concepts: ['svc.virtual', 'svc.types'],
+      prompt: 'Gilt für einen **Pod**, einen **Service** – oder beides?',
+      categories: ['Pod', 'Service'],
+      items: [
+        { text: 'Hat ein eigenes Interface im Netzwerk-Namespace', cat: 0, why: 'Pod.' },
+        { text: 'Seine IP existiert nur als Regel auf den Nodes', cat: 1, why: 'Virtuell.' },
+        { text: 'Bekommt seine IP aus `--service-cluster-ip-range`', cat: 1, why: 'Service-Bereich.' },
+        { text: 'Enthält Container', cat: 0, why: 'Pod.' },
+        { text: 'Existiert clusterweit, nicht an einen Node gebunden', cat: 1, why: 'Service.' },
+        { text: 'Hört mit einem Prozess auf seiner IP', cat: 0, why: 'Bei Pods gibt es Prozesse; Services haben keinen.' },
+      ],
+      hint: 'Interface und Prozess vs. Regel.',
+      explain: 'Die Service-IP wird vom Kernel umgeschrieben, bevor je ein Prozess sie sieht.',
+    },
+    {
+      id: 'm173-c7', kind: 'fill', concepts: ['svc.cidr', 'svc.modes'],
+      prompt: 'Ergänze die Konfiguration eines Clusters.',
+      template: 'kubeadm init --pod-network-cidr={0}\nkube-apiserver --service-cluster-ip-range={1}\nkube-proxy --{2} ipvs',
+      blanks: [
+        { options: ['10.244.0.0/16', '10.96.0.0/12', '192.168.49.0/24', '10.96.0.0/16'], correct: 0, why: 'Pod-Bereich (Flannel-üblich).' },
+        { options: ['10.96.0.0/12', '10.244.0.0/16', '10.244.1.0/24', '192.168.0.0/16'], correct: 0, why: 'Service-Bereich, getrennt vom Pod-Bereich.' },
+        { options: ['proxy-mode', 'mode', 'ipvs-mode', 'proxy'], correct: 0, why: 'Flag `--proxy-mode`.' },
+      ],
+      hint: 'Pod und Service nicht überlappen lassen.',
+      explain: '10.96.0.0/12 reicht von 10.96.0.0 bis 10.111.255.255 – 10.244.0.0/16 liegt außerhalb.',
+    },
+    {
+      id: 'm173-c8', kind: 'order', concepts: ['svc.proxy', 'svc.virtual', 'svc.debug'],
+      prompt: 'Bringe den Weg eines Pakets zur Service-IP `10.103.132.104:6379` in die richtige Reihenfolge.',
+      items: ['Der Pod sendet an `10.103.132.104:6379`', 'Auf dem Node trifft das Paket in `KUBE-SERVICES` auf die Regel des Service', 'Die Kette `KUBE-SVC-…` wählt einen Endpoint (bei mehreren per Zufall)', 'Die Kette `KUBE-SEP-…` schreibt das Ziel per DNAT auf `10.244.1.2:6379` um', 'Das Pod-Netz stellt das Paket dem Redis-Pod zu'],
+      hint: 'Service-Regel → Auswahl → DNAT → Pod-Netz.',
+      explain: 'Die Umschreibung geschieht im Kernel des sendenden Nodes – deshalb muss kube-proxy auf **jedem** Node laufen.',
+    },
+    {
+      id: 'm173-c9', kind: 'classify', concepts: ['svc.modes'],
+      prompt: 'Ordne die Aussagen dem Proxy-Modus zu.',
+      categories: ['iptables', 'ipvs', 'userspace'],
+      items: [
+        { text: 'Standard, wenn `--proxy-mode` fehlt', cat: 0, why: 'Default.' },
+        { text: 'Weiterleitungsziele per `ipvsadm -Ln` sichtbar', cat: 1, why: 'IPVS-Tabelle.' },
+        { text: 'Verkehr läuft durch einen Proxy-Prozess im Userland', cat: 2, why: 'Älterer Modus.' },
+        { text: 'Regeln in der nat-Tabelle mit KUBE-SVC-/KUBE-SEP-Ketten', cat: 0, why: 'iptables.' },
+        { text: 'Kernel-Lastverteilung, effizient bei sehr vielen Services', cat: 1, why: 'IPVS-Vorteil.' },
+      ],
+      hint: 'Standard · IPVS-Tabelle · Userland-Prozess.',
+      explain: 'Alle drei erreichen dasselbe Ziel – Service-IP auf Pod-IP – mit anderen Mitteln.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm173-q1', kind: 'choice', concepts: ['svc.cidr'],
+      prompt: 'Pod-Netz `10.244.0.0/16`, Service-Bereich `10.244.200.0/24`. Was ist das Problem?',
+      options: [
+        { text: 'Die Bereiche überlappen – dieselbe Adresse könnte ein Pod **und** ein Service sein.', why: '' },
+        { text: 'Der Service-Bereich ist zu klein.', why: 'Die Größe ist nicht das Problem.' },
+        { text: 'Services dürfen keine 10.x-Adressen haben.', why: 'Doch.' },
+        { text: 'Kein Problem – Services sind virtuell.', why: 'Gerade weil die Adressen im selben Raum liegen, kollidieren sie.' },
+      ],
+      correct: 0,
+      hint: 'Liegt 10.244.200.0/24 in 10.244.0.0/16?',
+      explain: 'Pod- und Service-Bereich müssen disjunkt sein.',
+    },
+    {
+      id: 'm173-q2', kind: 'multi', concepts: ['svc.proxy', 'svc.modes', 'svc.types'],
+      prompt: 'Welche Aussagen stimmen?',
+      options: [
+        { text: 'kube-proxy läuft auf jedem Node und beobachtet den API-Server.', correct: true, why: 'Er aktualisiert die Regeln.' },
+        { text: 'Ein ClusterIP-Service ist nur auf dem Node erreichbar, auf dem sein Pod läuft.', correct: false, why: 'Er ist clusterweit erreichbar.' },
+        { text: 'NodePort öffnet einen Port auf allen Nodes.', correct: true, why: 'Bereich 30000–32767.' },
+        { text: 'Ohne `--proxy-mode` verwendet kube-proxy iptables.', correct: true, why: 'Default.' },
+        { text: 'Hinter jeder Service-IP lauscht ein Prozess.', correct: false, why: 'Services sind virtuell.' },
+      ],
+      hint: 'Clusterweit, alle Nodes, Standard-Modus.',
+      explain: 'Regeln auf jedem Node – deshalb sind Services clusterweit erreichbar.',
+    },
+    {
+      id: 'm173-q3', kind: 'diagnose', concepts: ['svc.debug', 'svc.proxy', 'svc.virtual'],
+      prompt: 'Verbindungen zur Service-IP scheitern.',
+      scenario: 'Der Service `api-svc` (ClusterIP 10.96.40.7, Port 80) existiert. `curl 10.96.40.7` aus einem Pod: *Connection refused*. Die Deployment-Pods laufen und sind `Ready`.',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl get endpoints api-svc', re: '^kubectl get endpoints api-svc$', out: 'NAME      ENDPOINTS   AGE\napi-svc   <none>      5m', clue: true },
+        { label: 'kubectl describe svc api-svc', re: '^kubectl describe svc api-svc$', out: 'Selector: app=api\nEndpoints: <none>', clue: true },
+        { label: 'kubectl get pods --show-labels', re: '^kubectl get pods --show-labels$', out: 'api-xyz  1/1  Running  app=api-v2', clue: true },
+        { label: 'iptables -t nat -L -n | grep api-svc', re: '^iptables -t nat -L -n \\| grep api-svc$', out: 'KUBE-SVC-…  tcp  10.96.40.7  /* default/api-svc cluster IP */ tcp dpt:80\n(kein KUBE-SEP-… / DNAT-Ziel)' },
+      ],
+      question: 'Was ist die Ursache?',
+      options: [
+        { text: 'Der Selector `app=api` passt nicht zum Pod-Label `app=api-v2` – der Service hat keine Endpoints, kube-proxy legt kein DNAT-Ziel an.', why: '' },
+        { text: 'kube-proxy läuft nicht auf dem Node.', why: 'Die Service-Regel existiert (KUBE-SVC-…).' },
+        { text: 'Der Service-Bereich überlappt mit dem Pod-Bereich.', why: 'Dafür gibt es keinen Hinweis.' },
+        { text: 'Der NodePort ist falsch.', why: 'Es ist ein ClusterIP-Service.' },
+      ],
+      correct: 0,
+      hint: 'Endpoints und Labels vergleichen.',
+      explain: 'Die Regel zur Service-IP existiert; es fehlt das Ziel dahinter.',
+    },
+  ],
+  reward: { xp: 640, credits: 190, item: 'Regel-Kompass', lore: 'Services sind Regeln, keine Prozesse – und du liest sie jetzt auf jedem Node.' },
+  summary: [
+    'Services sind **virtuell**: IP aus `--service-cluster-ip-range`, kein Prozess, kein Interface – nur Regeln auf **jedem** Node.',
+    '**kube-proxy** beobachtet den API-Server und pflegt die Regeln (Modi: iptables = Standard, ipvs, userspace).',
+    'ClusterIP: clusterintern. NodePort: zusätzlich ein Port (30000–32767) auf allen Nodes.',
+    'Pod-Bereich und Service-Bereich dürfen sich **nicht überlappen**.',
+    'Debuggen: `iptables -t nat -L -n | grep SERVICE`, `kubectl get endpoints`, kube-proxy-Logs. Kein DNAT-Ziel = keine Endpoints.',
+  ],
+}

@@ -10,7 +10,7 @@ function scalar(s: string): Y {
   if (t === '' || t === '~' || t === 'null') return null
   if (t === 'true') return true
   if (t === 'false') return false
-  if ((t.startsWith('"') && t.endsWith('"') && t.length >= 2) || (t.startsWith("'") && t.endsWith("'") && t.length >= 2)) return t.slice(1, -1)
+  if ((t.startsWith('"') && t.endsWith('"') && t.length >= 2) || (t.startsWith("'") && t.endsWith("'") && t.length >= 2)) return t.slice(1, -1).replace(/\u0001/g, '\n').replace(/\u0002/g, '"').replace(/\u0003/g, "'").replace(/\u0004/g, '#')
   if (t === '[]') return []
   if (t === '{}') return {}
   if (t.startsWith('[') && t.endsWith(']')) return t.slice(1, -1).split(',').map(x => scalar(x)).filter(x => x !== null)
@@ -27,9 +27,26 @@ function stripComment(s: string): string {
   return s
 }
 
+/** Block-Skalare (`key: |`, `|-`, `>`) werden zu einem einzeiligen String gefaltet (Zeilenumbruch = \u0001, Anführungszeichen/# maskiert, siehe scalar). */
+function foldBlocks(text: string): string {
+  const raw = text.replace(/\t/g, '  ').split('\n'); const out: string[] = []
+  for (let k = 0; k < raw.length; k++) {
+    const m = /^(\s*(?:- )?[^\s#'"][^:]*?:)\s*[|>]([+-]?)\s*$/.exec(raw[k])
+    if (!m) { out.push(raw[k]); continue }
+    const ind = raw[k].length - raw[k].trimStart().length
+    const body: string[] = []; let j = k + 1
+    while (j < raw.length && (raw[j].trim() === '' || raw[j].length - raw[j].trimStart().length > ind)) { body.push(raw[j]); j++ }
+    while (body.length && body[body.length - 1].trim() === '') body.pop()
+    if (!body.length) { out.push(raw[k]); continue }
+    const min = Math.min(...body.filter(l => l.trim()).map(l => l.length - l.trimStart().length))
+    const txt = body.map(l => l.slice(Math.min(min, l.length))).join('\u0001') + (m[2] === '-' ? '' : '\u0001')
+    out.push(`${m[1]} "${txt.replace(/"/g, '\u0002').replace(/'/g, '\u0003').replace(/#/g, '\u0004')}"`); k = j - 1
+  }
+  return out.join('\n')
+}
 /** Kleine YAML-Teilmenge: Maps, Listen, Skalare, Inline-Listen. Wirft bei grob ungültiger Einrückung. */
 export function parseYaml(text: string): Y {
-  const lines = text.replace(/\t/g, '  ').split('\n').map(l => stripComment(l)).filter(l => l.trim() !== '')
+  const lines = foldBlocks(text).replace(/\t/g, '  ').split('\n').map(l => stripComment(l)).filter(l => l.trim() !== '')
     .map(l => ({ indent: l.length - l.trimStart().length, text: l.trim() }))
   let i = 0
   const isDash = (t: string) => t === '-' || t.startsWith('- ')

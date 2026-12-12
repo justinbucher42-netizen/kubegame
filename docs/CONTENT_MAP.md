@@ -171,13 +171,13 @@ Umsetzungsstatus: ✅ = als Mission im Spiel · ⬜ = erfasst, noch nicht in ein
 
 | Status | Seite | Titel | Stufe | Schwierigkeit | Lernziele | Wichtige Konzepte | Voraussetzungen |
 |---|---|---|---|---|---|---|---|
-| ⬜ | [8.9](https://smcgown.com/blog/kubernetes/8-9-cni-in-kubernetes/) | CNI in Kubernetes | Fortgeschritten | ●●●○○ | CNI-Konfiguration auf Knoten | /etc/cni/net.d, /opt/cni/bin | 8.6 |
-| ⬜ | [8.10](https://smcgown.com/blog/kubernetes/8-10-cni-weave/) | Weave | Fortgeschritten | ●●●○○ | Weave-CNI als DaemonSet | Weave | 8.9 |
-| ⬜ | [8.11](https://smcgown.com/blog/kubernetes/8-11-ip-address-management/) | IP-Address-Management | Fortgeschritten | ●●●○○ | IPAM, host-local | IPAM | 8.9 |
-| ⬜ | [8.12](https://smcgown.com/blog/kubernetes/8-12-service-networking/) | Service-Netzwerk | Fortgeschritten | ●●●●○ | ClusterIP/NodePort, kube-proxy-Modi | userspace, iptables, ipvs | 1.8, 8.8 |
-| ⬜ | [8.13](https://smcgown.com/blog/kubernetes/8-13-dns-in-kubernetes/) | DNS im Cluster | Fortgeschritten | ●●●○○ | Service- und Pod-DNS-Einträge | FQDN | 8.12 |
-| ⬜ | [8.14](https://smcgown.com/blog/kubernetes/8-14-core-dns-in-kubernetes/) | CoreDNS im Cluster | Fortgeschritten | ●●●○○ | Deployment, Corefile, resolv.conf | CoreDNS, kube-dns | 8.13 |
-| ⬜ | [8.15](https://smcgown.com/blog/kubernetes/8-15-ingress/) | Ingress | Produktion | ●●●●○ | Ingress-Controller, path-/host-basiertes Routing | Ingress, Ingress Controller | 8.12 |
+| ✅ | [8.9](https://smcgown.com/blog/kubernetes/8-9-cni-in-kubernetes/) | CNI in Kubernetes | Fortgeschritten | ●●●○○ | CNI-Konfiguration auf Knoten | /etc/cni/net.d, /opt/cni/bin | 8.6 |
+| ✅ | [8.10](https://smcgown.com/blog/kubernetes/8-10-cni-weave/) | Weave | Fortgeschritten | ●●●○○ | Weave-CNI als DaemonSet | Weave | 8.9 |
+| ✅ | [8.11](https://smcgown.com/blog/kubernetes/8-11-ip-address-management/) | IP-Address-Management | Fortgeschritten | ●●●○○ | IPAM, host-local | IPAM | 8.9 |
+| ✅ | [8.12](https://smcgown.com/blog/kubernetes/8-12-service-networking/) | Service-Netzwerk | Fortgeschritten | ●●●●○ | ClusterIP/NodePort, kube-proxy-Modi | userspace, iptables, ipvs | 1.8, 8.8 |
+| ✅ | [8.13](https://smcgown.com/blog/kubernetes/8-13-dns-in-kubernetes/) | DNS im Cluster | Fortgeschritten | ●●●○○ | Service- und Pod-DNS-Einträge | FQDN | 8.12 |
+| ✅ | [8.14](https://smcgown.com/blog/kubernetes/8-14-core-dns-in-kubernetes/) | CoreDNS im Cluster | Fortgeschritten | ●●●○○ | Deployment, Corefile, resolv.conf | CoreDNS, kube-dns | 8.13 |
+| ✅ | [8.15](https://smcgown.com/blog/kubernetes/8-15-ingress/) | Ingress | Produktion | ●●●●○ | Ingress-Controller, path-/host-basiertes Routing | Ingress, Ingress Controller | 8.12 |
 
 ## Sektor 18 · Design & High Availability – Cluster entwerfen, HA, etcd-Quorum, kubeadm-Lab
 

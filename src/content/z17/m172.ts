@@ -1,0 +1,205 @@
+import type { Mission } from '../../core/types'
+import { WEAVE, files } from './shared'
+
+const GPU_NODES = [{ name: 'controlplane', role: 'control-plane' as const }, { name: 'node01' }, { name: 'node02', taints: ['gpu=true:NoSchedule'] }]
+const GPU_JOB = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: gpu-job\nspec:\n  nodeName: node02\n  tolerations:\n  - key: gpu\n    operator: Exists\n  containers:\n  - name: c\n    image: nginx\n'
+
+export const m172: Mission = {
+  id: 'm-17-2', zoneId: 'z17', order: 2, title: 'Weave & IP-Adressverwaltung (IPAM)', sourceId: '8.10', alsoSources: ['8.11'], difficulty: 3, minutes: 50,
+  alert: 'MESH-KERN · Handgestrickte Routen skalieren nicht. Ein Netz-Add-on soll die Arbeit übernehmen – und Adressen vergeben, ohne dass zwei Pods dieselbe bekommen.',
+  briefing: 'Statt Routen und Skripte selbst zu pflegen, installierst du ein **CNI-Add-on** wie **Weave**: ein Agent je Node, automatisch geteilte Topologie, Kapselung zwischen den Nodes. Dazu gehört die **IPAM**: Wer vergibt die Pod-IPs? Laut CNI-Standard das **Plug-in** – lokal mit `host-local`, bei Weave im großen Bereich `10.32.0.0/12`.',
+  concepts: [
+    { id: 'weave.agents', title: 'Weave-Agenten und Kapselung', skill: 'networking', summary: 'Auf jedem Node läuft ein **Weave-Agent**; die Agenten kennen Nodes, Pods und IPs und halten die Topologie gemeinsam aktuell. Je Node entsteht eine Bridge `weave`; Pakete zu Pods anderer Nodes werden **gekapselt** und beim Ziel-Node wieder ausgepackt.' },
+    { id: 'weave.deploy', title: 'Weave als DaemonSet', skill: 'networking', summary: 'Empfohlen: **DaemonSet** in `kube-system` – genau ein Weave-Pod je Node, installiert mit **einem** `kubectl apply -f`. Das DaemonSet legt Programme und Konfiguration auf jedem Node ab. Auf Nodes mit **Taints** (Control Plane, GPU) braucht der Pod eine **Toleration**.' },
+    { id: 'weave.debug', title: 'Weave prüfen', skill: 'networking', summary: '`kubectl get pods -n kube-system -o wide` zeigt einen `weave-net`-Pod je Node (fehlt einer, ist dort kein Netz). Logs: `kubectl logs POD -c weave -n kube-system` – darin stehen Peers, Bereich und Verbindungen.' },
+    { id: 'ipam.owner', title: 'Wer verwaltet IPs?', skill: 'networking', summary: 'Nach CNI ist das **Plug-in** zuständig: `ADD`/`DEL`/`CHECK` unterstützen, Container-ID und Namespace verarbeiten, **IP-Adressen vergeben** und das Ergebnis im festen Format zurückgeben. Kubernetes verlangt nur: **keine Duplikate**.' },
+    { id: 'ipam.hostlocal', title: 'host-local', skill: 'networking', summary: 'Einfachster Ansatz: je Node eine Liste mit `ASSIGNED`/`FREE` (Datei). Das CNI-Plug-in **`host-local`** übernimmt genau das; `subnet` und `routes` stehen im `ipam`-Block der Konfiguration. Jeder Node hat ein **eigenes** Subnetz – so gibt es keine Doppelungen zwischen Nodes.' },
+    { id: 'ipam.weave', title: 'IPAM bei Weave', skill: 'networking', summary: 'Weave nutzt standardmäßig `10.32.0.0/12` (`10.32.0.1`–`10.47.255.254`, ca. **eine Million** Adressen). Die Peers **teilen den Bereich unter sich auf** und vergeben aus ihrem Anteil. Der Bereich ist beim Deployment konfigurierbar.' },
+  ],
+  theory: [
+    {
+      title: 'Weave: Agenten statt Routen-Listen', level: 'basics',
+      blocks: [
+        { t: 'text', md: 'Von Hand haben wir Routen zwischen Nodes gesetzt. Bei **hunderten Nodes und tausenden Pods** kippt das. **Weave** (Weaveworks) automatisiert es:' },
+        { t: 'compare', head: ['Baustein', 'Aufgabe'], rows: [['Weave-Agent (je Node)', 'tauscht mit allen anderen Agenten Topologie aus: Nodes, Pods, IPs'], ['Bridge `weave`', 'verbindet Pods des Nodes; Routen zeigen auf den Agenten'], ['Kapselung', 'Pakete zu Pods anderer Nodes werden verpackt, per Node-Netz übertragen, beim Ziel entpackt und zugestellt']] },
+        { t: 'text', md: 'Auf Netzwerk-Ebene siehst du also **nur Node-zu-Node-Verkehr**; die Pod-Adressen reisen im Inneren der Pakete.' },
+        { t: 'diagram', id: 'cni-node', caption: 'Weave als DaemonSet: ohne Toleration bekommt der GPU-Node keinen Weave-Pod – seine Pods bleiben in ContainerCreating.' },
+      ],
+    },
+    {
+      title: 'Installation und Fehlersuche', level: 'advanced',
+      blocks: [
+        { t: 'code', lang: 'bash', code: '# Ein Befehl (vereinfachte Fassung der Quelle; die genaue URL hängt von der Weave-Version ab)\nkubectl apply -f weave-net.yaml\n\nkubectl get pods -n kube-system -o wide     # ein weave-net-... je Node\nkubectl logs weave-net-xxxxx -c weave -n kube-system' },
+        { t: 'text', md: 'Das **DaemonSet** sorgt dafür, dass auf **jedem** Node ein Pod läuft – auch auf später hinzugefügten. Fehlt auf einem Node der Pod (z. B. wegen eines Taints), gibt es dort kein Pod-Netz: neue Pods auf diesem Node bleiben in `ContainerCreating`.' },
+        { t: 'callout', kind: 'source', title: 'Hinweise zur Quelle', md: 'Die Quelle nennt den Befehl `kubectl apply -f "https://cloud.weave.works/k8s/net?k8s-version=…"`. Diese Adresse (weave.works) gehört zu einem **eingestellten** Dienst – Weaveworks wurde 2024 abgewickelt, das Projekt Weave Net wird nicht mehr aktiv gepflegt. Das Prinzip bleibt gültig; für neue Cluster werden meist **Calico, Cilium oder Flannel** gewählt. Im Simulator liegt das Manifest als Datei vor (`weave-net.yaml`, verkürzt).' },
+        { t: 'callout', kind: 'debug', title: 'Pod-Netz kaputt?', md: '1) `get pods -n kube-system -o wide`: Gibt es einen `weave-net`-Pod **pro Node** und sind alle `Running`? 2) `kubectl logs … -c weave`: Peers verbunden? 3) Auf dem Node: Existiert `/etc/cni/net.d/10-weave.conflist`?' },
+      ],
+    },
+    {
+      title: 'IP-Adressverwaltung', level: 'production',
+      blocks: [
+        { t: 'text', md: 'Die Adressen der **Nodes** liegen außerhalb dieses Themas. Es geht um die Adressen der **Pods** – genauer: der **Bridge-Netze** auf den Nodes. Laut CNI muss das **Plug-in** `ADD`/`DEL`/`CHECK` können, Container-ID und Namespace verarbeiten, **IPs vergeben** und das Ergebnis im festen Format liefern. Kubernetes selbst verlangt nur: **keine doppelten IPs**.' },
+        { t: 'code', lang: 'text', code: 'ip-list.txt (Node 1)             ip-list.txt (Node 2)\n10.244.1.2  ASSIGNED  BLUE        10.244.2.2  ASSIGNED  PURPLE\n10.244.1.3  ASSIGNED  ORANGE      10.244.2.3  FREE\n10.244.1.4  FREE                  10.244.2.4  FREE' },
+        { t: 'text', md: 'Ein eigenes Skript kann so eine Liste pflegen – oder das fertige Plug-in **`host-local`** aufrufen. Im `ipam`-Block der CNI-Konfiguration steht dann `"type": "host-local"` samt **Subnetz** (`10.22.0.0/16`) und Routen; das aufrufende Plug-in liest das und delegiert die Vergabe. **Wichtig:** Jeder Node braucht ein **eigenes** Subnetz – sonst vergeben zwei Nodes dieselbe Adresse.' },
+        { t: 'callout', kind: 'internal', title: 'Weave teilt den Bereich', md: 'Weave vergibt aus `10.32.0.0/12` (ca. 1 Mio. Adressen). Die Peers **teilen den Bereich gleichmäßig** auf; jeder Pod bekommt eine IP aus dem Anteil seines Nodes. Anpassbar beim Deployment (`IPALLOC_RANGE`). Im Simulator bekommen Pods weiterhin Adressen aus `10.244.0.0/16`; die Aufteilung von Weave siehst du im **Log** des Agenten (vereinfachte Ausgabe).' },
+        { t: 'callout', kind: 'source', title: 'Anmerkung zum Quell-Skript', md: 'Das Beispiel-Skript legt `veth0` fest und `delete` löscht `veth0` – bei mehreren Pods würde es **das falsche Paar** treffen; reale Plug-ins leiten den Namen aus der Container-ID ab. `ip = get_free_ip_from_file()` ist Pseudocode. Die JSON-Fehler der CNI-Konfiguration entsprechen denen aus Mission 1.' },
+      ],
+    },
+  ],
+  challenges: [
+    {
+      id: 'm172-c1', kind: 'lab', concepts: ['weave.deploy', 'weave.debug'],
+      prompt: '**Weave mit Lücke.** Installiere Weave mit `weave-net.yaml`. Prüfe mit `kubectl get pods -n kube-system -o wide`, auf welchen Nodes ein `weave-net`-Pod fehlt (Taints!), vergleiche mit `weave-net-tolerations.yaml` (`cat`) und wende die passende Datei an. Danach soll auch der Pod `gpu-job` auf `node02` laufen.',
+      seed: { nodes: GPU_NODES, knet: { cni: 'none' }, files: files({ 'weave-net.yaml': WEAVE(false), 'weave-net-tolerations.yaml': WEAVE(true), 'gpu-job.yaml': GPU_JOB }) },
+      goals: [
+        { text: 'Pods geprüft (`-o wide`)', goal: { t: 'ran', re: '^kubectl get pods -n kube-system -o wide' } },
+        { text: 'Beide Manifeste verglichen', goal: { t: 'ran', re: '^cat weave-net-tolerations\\.yaml' } },
+        { text: 'Weave läuft auf allen Nodes', goal: { t: 'kcni' } },
+        { text: 'gpu-job läuft', goal: { t: 'podOn', pod: 'gpu-job', node: 'node02' } },
+      ],
+      solution: ['kubectl apply -f gpu-job.yaml', 'kubectl apply -f weave-net.yaml', 'kubectl get pods -n kube-system -o wide', 'cat weave-net.yaml', 'cat weave-net-tolerations.yaml', 'kubectl apply -f weave-net-tolerations.yaml', 'kubectl get pods -n kube-system -o wide', 'kubectl get pods'],
+      hint: 'Ohne Toleration läuft ein DaemonSet-Pod nicht auf Nodes mit Taint – das betrifft hier controlplane und node02.',
+      explain: 'Das DaemonSet erzeugt nur dort Pods, wo es Taints toleriert. Mit `operator: Exists` toleriert es alle – so bekommt jeder Node das Plug-in, und auch der GPU-Pod bekommt sein Netz.',
+    },
+    {
+      id: 'm172-c2', kind: 'lab', concepts: ['weave.debug', 'ipam.weave', 'weave.agents'],
+      prompt: '**Im Weave-Log.** Weave läuft bereits. Lies das Log des Agenten auf einem Node (`kubectl logs -n kube-system -l name=weave-net -c weave`): Welchen Bereich (`ipalloc-range`) verwaltet Weave, wie viele Peers gibt es und welchen Anteil hat dieser Node?',
+      seed: { nodes: GPU_NODES, knet: { cni: 'none' }, files: files({ 'weave-net.yaml': WEAVE(true) }) },
+      goals: [
+        { text: 'Weave installiert und aktiv', goal: { t: 'kcni' } },
+        { text: 'Log des Agenten gelesen', goal: { t: 'ran', re: '^kubectl logs .*(weave-net|name=weave-net)' } },
+      ],
+      solution: ['kubectl apply -f weave-net.yaml', 'kubectl get pods -n kube-system -o wide', 'kubectl logs -n kube-system -l name=weave-net -c weave'],
+      hint: 'Erst `kubectl apply -f weave-net.yaml`, dann das Log per Label abrufen.',
+      explain: 'Im Log stehen `ipalloc-range:10.32.0.0/12`, die Peer-Liste und der Anteil dieses Nodes – so prüfst du, ob die Agenten einander kennen.',
+    },
+    {
+      id: 'm172-c3', kind: 'terminal', concepts: ['weave.deploy'],
+      prompt: 'Installiere Weave mit dem Manifest `weave-net.yaml` (eine Datei im aktuellen Verzeichnis).',
+      accept: ['^kubectl apply -f weave-net\\.yaml$'], example: 'kubectl apply -f weave-net.yaml',
+      output: 'daemonset.apps/weave-net created',
+      near: [{ re: '^kubectl create deployment', msg: 'Weave läuft als **DaemonSet** (ein Pod je Node), nicht als Deployment.' }, { re: 'kubectl apply -f weave-net', msg: 'Der Dateiname lautet `weave-net.yaml` – prüfe die Schreibweise.' }],
+      hint: '`kubectl apply -f DATEI`.',
+      explain: 'Ein einziger Befehl legt das DaemonSet an; es erzeugt den Pod auf jedem passenden Node.',
+    },
+    {
+      id: 'm172-c4', kind: 'yaml', concepts: ['weave.deploy', 'weave.agents'],
+      prompt: 'Dieses DaemonSet soll Weave in `kube-system` ausrollen. Finde die **drei** Fehler.',
+      code: 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: weave-net\n  namespace: default\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      name: weave-net\n  template:\n    metadata:\n      labels:\n        name: weave\n    spec:\n      containers:\n      - name: weave\n        image: weaveworks/weave-kube:2.8.1\n',
+      bugs: [
+        { line: 5, why: 'Netz-Add-ons gehören nach `kube-system`.', fixes: ['  namespace: default', '  namespace: kube-system', '  namespace: weave'], fix: 1 },
+        { line: 7, why: 'Ein DaemonSet hat **kein** `replicas` – die Anzahl ergibt sich aus den Nodes.', fixes: ['  replicas: 3', '  replicas: 1', '  # replicas entfällt'], fix: 2 },
+        { line: 14, why: 'Das Pod-Label muss zum `selector` passen: `name: weave-net`.', fixes: ['        name: weave', '        name: weave-net', '        app: weave-net'], fix: 1 },
+      ],
+      hint: 'Namespace · Replikate · Label.',
+      explain: 'DaemonSets bestimmen die Pod-Zahl durch die Nodes; Selector und Pod-Label müssen übereinstimmen.',
+    },
+    {
+      id: 'm172-c5', kind: 'classify', concepts: ['weave.agents', 'ipam.hostlocal', 'ipam.weave'],
+      prompt: 'Zu Weave – oder zu `host-local`?',
+      categories: ['Weave', 'host-local'],
+      items: [
+        { text: 'Ein Agent je Node tauscht die Topologie aus', cat: 0, why: 'Dezentral.' },
+        { text: 'Datei mit ASSIGNED/FREE auf jedem Node', cat: 1, why: 'Lokale Verwaltung.' },
+        { text: 'Standardbereich 10.32.0.0/12', cat: 0, why: 'Weave-Default.' },
+        { text: 'Pakete zu anderen Nodes werden gekapselt', cat: 0, why: 'Overlay.' },
+        { text: '`subnet` und `routes` im ipam-Block der Konfiguration', cat: 1, why: 'host-local-Konfiguration.' },
+        { text: 'Jeder Node hat ein fest zugewiesenes eigenes Subnetz', cat: 1, why: 'Vermeidet Doppelungen zwischen Nodes.' },
+      ],
+      hint: 'Dezentrales Overlay vs. lokale Liste.',
+      explain: 'Beide lösen „keine doppelten IPs“ – Weave durch geteilten Bereich, host-local durch ein Subnetz je Node.',
+    },
+    {
+      id: 'm172-c6', kind: 'order', concepts: ['ipam.hostlocal', 'ipam.owner'],
+      prompt: 'Bringe den Ablauf beim `ADD` mit `host-local` in die richtige Reihenfolge.',
+      items: ['Das Plug-in wird mit `ADD`, Container-ID und Namespace aufgerufen', 'Es liest `subnet` und `routes` aus dem `ipam`-Block der Konfiguration', 'host-local wählt die erste **FREE**-Adresse des Node-Subnetzes und markiert sie `ASSIGNED`', 'Das Plug-in konfiguriert `veth`, Adresse und Route im Namespace', 'Das Ergebnis (IP, Routen) geht im festen Format an die Runtime zurück'],
+      hint: 'Aufruf → Konfiguration → Adresse → Einrichten → Ergebnis.',
+      explain: 'Bei `DEL` wird die Adresse wieder auf FREE gesetzt – sonst ginge der Vorrat aus.',
+    },
+    {
+      id: 'm172-c7', kind: 'fill', concepts: ['ipam.weave', 'weave.agents'],
+      prompt: 'Ergänze die Beschreibung der Weave-Adressvergabe.',
+      template: 'Weave verwaltet standardmäßig {0}, also etwa {1} Adressen. Die {2} teilen diesen Bereich unter sich auf. Zwischen Nodes werden Pakete {3}.',
+      blanks: [
+        { options: ['10.32.0.0/12', '10.244.0.0/16', '192.168.0.0/24', '172.17.0.0/16'], correct: 0, why: 'Weave-Standard.' },
+        { options: ['eine Million', 'tausend', 'sechzig', 'zehn'], correct: 0, why: '/12 = 2^20 Adressen.' },
+        { options: ['Peers (Agenten)', 'Scheduler', 'Namespaces', 'Ingress-Controller'], correct: 0, why: 'Die Weave-Agenten.' },
+        { options: ['gekapselt', 'verworfen', 'verschlüsselt (immer)', 'dupliziert'], correct: 0, why: 'Kapselung (Verschlüsselung ist optional).' },
+      ],
+      hint: '/12 → 2^20.',
+      explain: 'Wer den Bereich ändern will, muss das beim Deployment tun.',
+    },
+    {
+      id: 'm172-c8', kind: 'classify', concepts: ['ipam.owner', 'ipam.hostlocal'],
+      prompt: 'Wer ist wofür zuständig?',
+      categories: ['CNI-Plug-in', 'Kubernetes selbst'],
+      items: [
+        { text: 'IP-Adressen an Pods vergeben', cat: 0, why: 'Standard: Plug-in.' },
+        { text: 'ADD/DEL/CHECK unterstützen', cat: 0, why: 'CNI-Vorgabe.' },
+        { text: 'Doppelte IP-Adressen vermeiden verlangen', cat: 1, why: 'Kubernetes fordert, setzt es aber nicht selbst durch.' },
+        { text: 'Das Ergebnis im festgelegten Format zurückgeben', cat: 0, why: 'Plug-in an Runtime.' },
+        { text: 'Pod-Subnetz je Node auswählen (mit host-local: in der Konfiguration)', cat: 0, why: 'Teil der Plug-in-Konfiguration.' },
+      ],
+      hint: 'Fordern vs. liefern.',
+      explain: 'Kubernetes definiert die Anforderung; die Umsetzung gehört dem Plug-in.',
+    },
+  ],
+  quiz: [
+    {
+      id: 'm172-q1', kind: 'choice', concepts: ['weave.agents'],
+      prompt: 'Ein Pod auf Node 1 sendet an einen Pod auf Node 2. Was sieht das Node-Netz dazwischen?',
+      options: [
+        { text: 'Pakete von Node 1 an Node 2, die den Pod-Verkehr als gekapselte Nutzdaten enthalten.', why: '' },
+        { text: 'Pakete direkt von Pod-IP zu Pod-IP.', why: 'Das wäre ohne Overlay (reines Routing).' },
+        { text: 'Nur DNS-Anfragen.', why: 'Es geht um Pod-Verkehr.' },
+        { text: 'Nichts – Pods verschiedener Nodes sehen sich nie.', why: 'Das wäre ein Verstoß gegen die Pod-Netz-Regeln.' },
+      ],
+      correct: 0,
+      hint: 'Weave kapselt.',
+      explain: 'Der Ziel-Agent packt aus und stellt über die Bridge zu.',
+    },
+    {
+      id: 'm172-q2', kind: 'multi', concepts: ['ipam.hostlocal', 'ipam.weave', 'ipam.owner'],
+      prompt: 'Welche Aussagen zur IP-Verwaltung stimmen?',
+      options: [
+        { text: 'Das CNI-Plug-in ist für die IP-Vergabe zuständig.', correct: true, why: 'Standardverteilung.' },
+        { text: 'host-local braucht für jeden Node ein eigenes Subnetz.', correct: true, why: 'Sonst Doppelungen.' },
+        { text: 'Weave nutzt 10.244.0.0/16 als Standard.', correct: false, why: 'Standard ist 10.32.0.0/12.' },
+        { text: 'Der Weave-Bereich lässt sich beim Deployment ändern.', correct: true, why: 'Konfigurierbar.' },
+        { text: 'Der Scheduler vergibt Pod-IPs.', correct: false, why: 'Nein, das tut das Plug-in.' },
+      ],
+      hint: 'Plug-in, Subnetz je Node, Weave-Standard.',
+      explain: 'Die Details sind Sache des Plug-ins.',
+    },
+    {
+      id: 'm172-q3', kind: 'diagnose', concepts: ['weave.deploy', 'weave.debug'],
+      prompt: 'Pods auf einem Node scheitern, auf den anderen nicht.',
+      scenario: 'Weave ist installiert. Pods auf `node01` laufen. Der Pod `gpu-job` auf `node02` (Taint `gpu=true:NoSchedule`, Pod toleriert ihn) bleibt in `ContainerCreating`.',
+      needClues: 2,
+      commands: [
+        { label: 'kubectl get pods -n kube-system -o wide', re: '^kubectl get pods -n kube-system -o wide$', out: 'weave-net-a1  Running  node01\nweave-net-b2  Running  controlplane\n(kein weave-net auf node02)', clue: true },
+        { label: 'kubectl describe pod gpu-job', re: '^kubectl describe pod gpu-job$', out: 'Warning  FailedCreatePodSandBox  ... cni config uninitialized', clue: true },
+        { label: 'kubectl describe ds weave-net -n kube-system', re: '^kubectl describe ds weave-net -n kube-system$', out: 'Tolerations: node-role.kubernetes.io/control-plane:NoSchedule\n(keine Toleration für gpu=true)', clue: true },
+        { label: 'kubectl get nodes', re: '^kubectl get nodes$', out: 'alle Ready' },
+      ],
+      question: 'Was ist die Ursache?',
+      options: [
+        { text: 'Das Weave-DaemonSet toleriert den gpu-Taint nicht – auf node02 läuft kein Weave-Pod, dort gibt es kein Pod-Netz.', why: '' },
+        { text: 'Das Image von gpu-job ist falsch.', why: 'Das Event nennt das Netz.' },
+        { text: 'Weave muss mit mehr Replikaten laufen.', why: 'DaemonSets haben keine Replikate.' },
+        { text: 'Der Node ist NotReady.', why: 'Alle Nodes sind Ready.' },
+      ],
+      correct: 0,
+      hint: 'Wo fehlt der weave-net-Pod?',
+      explain: 'DaemonSet-Pods folgen denselben Taint-Regeln wie alle Pods – Toleration ergänzen.',
+    },
+  ],
+  reward: { xp: 640, credits: 190, item: 'Weave-Knoten', lore: 'Das Mesh knüpft sich selbst: ein Agent je Node, ein Bereich für alle.' },
+  summary: [
+    'Weave: ein **Agent je Node** (DaemonSet in `kube-system`), Bridge `weave`, Kapselung zwischen Nodes.',
+    'Installation per `kubectl apply -f`; Taints brauchen Tolerationen – sonst fehlt dort das Pod-Netz.',
+    'Prüfen: `get pods -n kube-system -o wide`, `kubectl logs POD -c weave`.',
+    'IPAM: das **CNI-Plug-in** vergibt IPs; `host-local` je Node-Subnetz; Weave teilt `10.32.0.0/12` unter den Peers.',
+    'Quellhinweise: weave.works-URL eingestellt, `veth0`-Skript nur Beispiel, Pseudocode `get_free_ip`.',
+  ],
+}
