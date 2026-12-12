@@ -27,7 +27,7 @@ export type TheoryBlock =
 
 export type DiagramId =
   | 'drain-sim' | 'skew-matrix' | 'upgrade-flow' | 'etcd-backup'
-  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map' | 'api-groups' | 'rbac-scope' | 'authz-modes' | 'sa-tokens' | 'docker-layers' | 'vol-persist' | 'pvc-bind' | 'sc-dynamic' | 'net-route' | 'ns-bridge' | 'dns-flow' | 'docker-net' | 'img-pull' | 'sec-ctx' | 'netpol-flow'
+  | 'auth-pipeline' | 'pki-chain' | 'tls-matrix' | 'cert-health' | 'csr-flow' | 'kubeconfig-map' | 'api-groups' | 'rbac-scope' | 'authz-modes' | 'sa-tokens' | 'docker-layers' | 'vol-persist' | 'pvc-bind' | 'sc-dynamic' | 'net-route' | 'cni-node' | 'svc-rules' | 'k8s-dns' | 'ingress-route' | 'ns-bridge' | 'dns-flow' | 'docker-net' | 'img-pull' | 'sec-ctx' | 'netpol-flow'
   | 'pod-share' | 'init-flow' | 'probe-sim'
   | 'cluster' | 'cri' | 'etcd-tree' | 'service-proxy' | 'pod-create' | 'scheduler-phases' | 'controller-loop'
   | 'rs-sim' | 'rollout-sim' | 'yaml-anatomy' | 'pod-anatomy' | 'kubectl-lab' | 'svc-sim' | 'ns-dns' | 'apply-merge' | 'kubeadm-flow' | 'sched-sim' | 'res-sim' | 'sched-pipeline' | 'static-pods' | 'metrics-pipeline' | 'log-paths' | 'rollout-strategy' | 'rollout-history' | 'cmd-args' | 'cfg-inject' | 'enc-order'
@@ -118,6 +118,12 @@ export type LabGoal =
   | { t: 'ncont'; host: string; name: string; mode?: string; absent?: boolean }
   | { t: 'ncontping'; host: string; name: string; to: string; ok?: boolean }
   | { t: 'nlisten'; host: string; port: number }
+  | { t: 'kcni'; node?: string; on?: boolean }                    // Sektor 17: CNI-Plug-in arbeitet auf dem Node (allen Nodes)
+  | { t: 'kdns'; from: string; ns?: string; name: string; ip?: string; svc?: string; svcNs?: string; ok?: boolean }
+  | { t: 'kcore'; replicas?: number; ok?: boolean; pods?: 'disabled' | 'insecure' | 'verified' }
+  | { t: 'king'; name: string; ns?: string; host?: string; path?: string; svc?: string; def?: string; absent?: boolean }
+  | { t: 'kreq'; cmd: string; has?: string; ok?: boolean }
+  | { t: 'kmode'; mode: 'iptables' | 'ipvs' | 'userspace' }
   | { t: 'vfile'; store: string; path: string; ns?: string; has?: string; absent?: boolean }
   | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
   | { t: 'pki'; path: string; kind: 'key' | 'csr' | 'cert'; valid?: boolean; cn?: string; issuerCn?: string; self?: boolean; ca?: boolean; san?: string[]; org?: string; verifies?: string; bitsMin?: number }
@@ -205,6 +211,7 @@ export interface LabSeed {
   /** Sektor 12: Zertifikats-Szenarien (Gültigkeit in Tagen je Zertifikat, falsche CA, fehlendes SAN, defekter Signer) */
   pki?: { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
   /** Sektor 14: private Registries, externe Hosts, Netzwerk-Plugin (`flannel` erzwingt NetworkPolicies nicht), Standardbenutzer von Images */
+  knet?: { cni?: 'none' | 'bridge' | 'weave' | 'flannel'; cniConf?: { file: string; text: string }; proxyMode?: 'iptables' | 'ipvs' | 'userspace'; dns?: { replicas?: number; corefile?: string }; ingress?: boolean }
   net?: { hosts: Record<string, { ifaces?: { name: string; ip?: string; seg?: string; up?: boolean; type?: 'phys' | 'veth' | 'bridge' }[]; routes?: string[]; fwd?: boolean; hosts?: string; resolv?: string; nss?: string; listen?: { port: number; text?: string }[]; docker?: boolean; rules?: string[]; netns?: string[]; setup?: string[]; cni?: { name: string; bridge: string; subnet: string; ipMasq?: boolean } }>; dns?: Record<string, { records: string[]; forward?: string }> }
   vol?: { provisioners?: string[]; nodeDirs?: Record<string, string[]>; nodeFiles?: Record<string, Record<string, string>>; apply?: string[]; dvolumes?: { name: string; files?: Record<string, string> }[]; plugins?: string[] }
   wsec?: { cni?: 'calico' | 'flannel'; registries?: { host: string; user: string; pass: string }[]; externals?: { name?: string; ip: string; ports: number[] }[]; imageUsers?: Record<string, number> }

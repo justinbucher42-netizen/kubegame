@@ -13,6 +13,7 @@ import { ensureSec } from './pki'
 import { kubeconfigCmd, kcGoal } from './kcfg'
 import { wsecCmd, wsecGoal, wsecTick, wsecInit, netpolApply } from './wsec'
 import { netInit, netCmd, netGoal } from './net'
+import { knetInit, knetCmd, knetTick, knetGoal, knetCurl, ingressApply, serviceApply, setKnetEmit } from './knet'
 import { volCmd, volGoal, volTick, volInit, volObjectOp, volGate, volPlace, podVolCheck, setVolEmit } from './vol'
 import { rbacCmd, rbacGoal, saApply, saSecretHook } from './rbac'
 import { certsCmd, kubectlCsr, csrApply } from './certs'
@@ -88,6 +89,7 @@ export function newSim(seed: LabSeed = {}): SimState {
   if (seed.wsec) wsecInit(st, seed.wsec)
   if (seed.vol) volInit(st, seed.vol)
   if (seed.net) netInit(st, seed.net)
+  if (seed.knet) knetInit(st, seed.knet)
   if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
   for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -171,7 +173,7 @@ function retryPending(st: SimState) {
   const waiting = st.pods.filter(p => p.pending && p.reason !== 'no-scheduler' && !p.spec?.nodeName && !p.static)
   for (const p of waiting.sort((a, b) => (b.prio ?? 0) - (a.prio ?? 0) || a.created - b.created)) placePod(st, p)   // PrioritySort: hohe Priorität zuerst
 }
-setVolEmit(emit, retryPending)
+setVolEmit(emit, retryPending); setKnetEmit(emit)
 function quotaLines(st: SimState, q: SQuota): [string, string, string][] {
   const ps = st.pods.filter(p => p.ns === q.ns); const sum = (f: (p: SPod) => number) => ps.reduce((a, p) => a + f(p), 0)
   const out: [string, string, string][] = []
@@ -551,6 +553,8 @@ function objectOp(st: SimState, cmd: string, f: NonNullable<LabSeed['files']>[st
   if (kind === 'CertificateSigningRequest') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für CertificateSigningRequest werden im Labor nur apply/create unterstützt.', err: true }; return csrApply(st, cmd, doc, fname, { user: 'kubernetes-admin', groups: ['kubeadm:cluster-admins', 'system:authenticated'], kind: 'cert' }) }
   if (kind === 'PodDisruptionBudget') return pdbApply(st, cmd, doc, name, ons, fname, str(doc.apiVersion as never) ?? '')
   if (['PersistentVolume', 'PersistentVolumeClaim', 'StorageClass'].includes(kind)) return volObjectOp(st, cmd, doc, ons, fname, f.text)
+  if (kind === 'Ingress') return ingressApply(st, cmd, doc, name, ons, fname, f.text)
+  if (kind === 'Service') return serviceApply(st, cmd, doc, name, ons, fname)
   if (kind === 'NetworkPolicy') return netpolApply(st, cmd, doc, name, ons, fname, f.text)
   if (kind === 'ServiceAccount') { if (cmd !== 'apply' && cmd !== 'create') return { out: 'Für ServiceAccount werden im Labor nur apply/create unterstützt.', err: true }; return saApply(st, cmd, doc, name, ons, fname) }
   if (kind === 'ConfigMap' || kind === 'Secret') { const r = cfgObjectOp(st, cmd, doc, kind, name, ons, fname, verb); if (kind === 'Secret' && !r.err) saSecretHook(st, doc, name, ons); return r }
@@ -887,7 +891,7 @@ function runPipeInner(st: SimState, segs: string[]): Result {
 }
 const H: Hooks = { reconcile: st => reconcile(st), tick: st => applyPods(st, { L: cfgLookup(st) }), table, age }
 /** Zeit ist vergangen: Container-Laufzeit, Node-Ausfall/Eviction und etcd-Manifeständerungen nachziehen. */
-function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); wsecTick(st, emit); volTick(st); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
+function advance(st: SimState) { applyPods(st, { L: cfgLookup(st) }); wsecTick(st, emit); volTick(st); knetTick(st); lifecycle(st, H); etcdWatch(st, H); secWatch(st) }
 export function run(st: SimState, raw: string, piped = false): Result {
   { const sm = /^\$?\s*sleep\s+(\d+)\s*$/.exec(raw.trim()); if (sm && !piped) { const n = Math.min(900, Number(sm[1])); st.history.push(raw.trim()); secWatch(st); st.t += n; advance(st); return { out: `(Simulator: ${n} s vergangen)` } } }
   if (!piped) { st.t += 9; advance(st) }
@@ -914,7 +918,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const no = netCmd(st, sl, sa); if (no) return no; const vo = volCmd(st, sl, sa, H, l => run(st, l, true)); if (vo) return vo; const wo = wsecCmd(st, sl, sa, H); if (wo) return wo; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const no = netCmd(st, sl, sa); if (no) return no; const kn = knetCmd(st, sl, sa, H); if (kn) return kn; const vo = volCmd(st, sl, sa, H, l => run(st, l, true)); if (vo) return vo; const wo = wsecCmd(st, sl, sa, H); if (wo) return wo; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -1430,7 +1434,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     const o = p.owner ? `ReplicaSet/${p.owner}` : p.static ? `Node/${p.node}` : p.ds ? `DaemonSet/${p.ds}` : '<none>'
     if (p.spec?.rich && p.rich && !p.pending) return { out: describeRich(st, p, { owner: p.owner ? `ReplicaSet/${p.owner}` : '<none>', sname: p.spec?.schedulerName ?? 'default-scheduler', nsel: Object.entries(p.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>', tols: 'node.kubernetes.io/not-ready:NoExecute op=Exists for 300s' }) }
     const cb = podCfgBlocks(p)
-    const extraEv = st.events.filter(e => e.obj === `pod/${p.name}` && e.from === 'kubelet' && ['Failed', 'FailedMount', 'FailedAttachVolume', 'BackOff'].includes(e.reason))
+    const extraEv = st.events.filter(e => e.obj === `pod/${p.name}` && e.from === 'kubelet' && ['Failed', 'FailedMount', 'FailedAttachVolume', 'BackOff', 'FailedCreatePodSandBox'].includes(e.reason))
     const sname = p.spec?.schedulerName ?? 'default-scheduler'
     const nsel = Object.entries(p.spec?.nodeSelector ?? {}).map(([k, v]) => `${k}=${v}`).join(',') || '<none>'
     const tols = ['node.kubernetes.io/not-ready:NoExecute op=Exists for 300s', 'node.kubernetes.io/unreachable:NoExecute op=Exists for 300s', ...(p.spec?.tolerations ?? []).map(t => `${t.key ?? ''}${t.value !== undefined && t.operator !== 'Exists' ? '=' + t.value : ''}${t.effect ? ':' + t.effect : ''} op=${t.operator ?? 'Equal'}`.trim())]
@@ -1521,6 +1525,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
 
 /** Simulierter HTTP-Client. Läuft „aus einem Pod im Namespace des Kontexts“ bzw. „von deinem Rechner“ für Node-IP:NodePort. */
 function curl(st: SimState, a: string[]): Result {
+  { const ki = knetCurl(st, a); if (ki) return ki }
   const url = a.find(x => /^https?:\/\//.test(x) || /^localhost/.test(x)) ?? a.find(x => !x.startsWith('-')) ?? ''
   const bm = /\/api\/v1\/namespaces\/([^/]+)\/pods\/([^/]+)\/binding\/?$/.exec(url)
   if (bm) {
@@ -1564,6 +1569,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
     case 'netpol': case 'net': case 'secctx': case 'regsecret': case 'nslabel': case 'podup': return wsecGoal(st, g) ?? false
     case 'nping': case 'nconn': case 'nres': case 'nfwd': case 'nns': case 'nroute': case 'nrule': case 'nif': case 'ncont': case 'nlisten': case 'ncontping': return netGoal(st, g) ?? false
+    case 'kcni': case 'kdns': case 'kcore': case 'king': case 'kreq': case 'kmode': return knetGoal(st, g) ?? false
     case 'pv': case 'pvc': case 'sc': case 'dvol': case 'vfile': return volGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
