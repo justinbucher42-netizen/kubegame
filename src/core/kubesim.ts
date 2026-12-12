@@ -1563,7 +1563,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'kc': case 'whoami': case 'tls': case 'csr': return kcGoal(st, g) ?? false
     case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
     case 'netpol': case 'net': case 'secctx': case 'regsecret': case 'nslabel': case 'podup': return wsecGoal(st, g) ?? false
-    case 'nping': case 'nconn': case 'nres': case 'nfwd': case 'nns': case 'nroute': case 'nrule': case 'nif': case 'ncont': case 'nlisten': return netGoal(st, g) ?? false
+    case 'nping': case 'nconn': case 'nres': case 'nfwd': case 'nns': case 'nroute': case 'nrule': case 'nif': case 'ncont': case 'nlisten': case 'ncontping': return netGoal(st, g) ?? false
     case 'pv': case 'pvc': case 'sc': case 'dvol': case 'vfile': return volGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))

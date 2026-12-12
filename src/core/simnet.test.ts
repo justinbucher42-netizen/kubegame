@@ -141,3 +141,20 @@ describe('Ports & CoreDNS', () => {
     expect(checkGoal(st, { t: 'nres', from: 'w', name: 'cp', ip: '192.168.1.11' })).toBe(true)
   })
 })
+
+describe('CNI-Bridge-Plugin & Seeds', () => {
+  it('docker --network none + bridge add; setup-Befehle', () => {
+    const st = sim({ hosts: { dh: { docker: true, cni: { name: 'mynet', bridge: 'cni0', subnet: '10.22.0.0/16', ipMasq: true }, ifaces: [{ name: 'eth0', ip: '192.168.1.10/24', seg: 'l' }] } } }, ['dh'])
+    run(st, 'ssh dh'); const id = o(st, 'docker run -d --name web --network none nginx')
+    expect(checkGoal(st, { t: 'ncontping', host: 'dh', name: 'web', to: '10.22.0.1' })).toBe(false)
+    expect(o(st, `bridge add ${id} /var/run/netns/${id}`)).toContain('10.22.0.2/16')
+    expect(checkGoal(st, { t: 'ncontping', host: 'dh', name: 'web', to: '10.22.0.1' })).toBe(true)
+    expect(run(st, `bridge add ${id} /var/run/netns/${id}`).err).toBe(true)
+    run(st, `bridge del ${id} /var/run/netns/${id}`); expect(checkGoal(st, { t: 'ncontping', host: 'dh', name: 'web', to: '10.22.0.1' })).toBe(false)
+  })
+  it('--dport ohne -p ist ein Fehler (Quellenfehler)', () => {
+    const st = sim({ hosts: { h: { ifaces: [{ name: 'eth0', ip: '10.0.0.1/24' }], setup: ['ip link add b0 type bridge'] } } }, ['h'])
+    run(st, 'ssh h'); expect(o(st, 'ip link')).toContain('b0')
+    expect(run(st, 'iptables -t nat -A PREROUTING -j DNAT --dport 8080 --to-destination 10.0.0.2:80').out).toMatch(/unknown option "--dport"/)
+  })
+})

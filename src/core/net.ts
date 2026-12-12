@@ -12,7 +12,8 @@ interface Ns { ifs: If[]; routes: Rt[]; fwd: boolean; rules: Rule[]; arp: Record
 interface Listen { ns: string; port: number; text: string }
 interface Cont { id: string; name: string; image: string; ns: string; mode: string; running: boolean; ip?: string; ports: string[] }
 interface Cfg { hosts?: string; fall: boolean; forward?: string }
-interface Host { name: string; ns: Record<string, Ns>; etcHosts: string; resolv: string; nss: string; listen: Listen[]; docker: boolean; dseq: number; conts: Cont[]; coredns?: Cfg; hostname: string }
+interface Cni { name: string; bridge: string; subnet: string; masq: boolean; used: string[] }
+interface Host { cni?: Cni; name: string; ns: Record<string, Ns>; etcHosts: string; resolv: string; nss: string; listen: Listen[]; docker: boolean; dseq: number; conts: Cont[]; coredns?: Cfg; hostname: string }
 interface DnsSrv { records: { name: string; type: string; value: string }[]; forward?: string }
 interface NX { hosts: Record<string, Host>; dns: Record<string, DnsSrv>; macs: number; seq: number }
 export const nx = (st: SimState): NX | undefined => (ensureSec(st) as unknown as { n?: NX }).n
@@ -42,7 +43,9 @@ export function netInit(st: SimState, seed: NSeed) {
     for (const nsn of h.netns ?? []) ho.ns[nsn] = newNs()
     for (const r of h.rules ?? []) applyIpt(ho, root, words(r))
     if (h.docker) dockerBridge(n, ho)
+    if (h.cni) ho.cni = { name: h.cni.name, bridge: h.cni.bridge, subnet: h.cni.subnet, masq: h.cni.ipMasq ?? false, used: [] }
   }
+  for (const [name, h] of Object.entries(seed.hosts)) for (const c of h.setup ?? []) exec(n, n.hosts[name], { h: name, n: '' }, words(c), c)
   for (const [ip, d] of Object.entries(seed.dns ?? {})) n.dns[ip] = { forward: d.forward, records: d.records.map(r => { const [name, type, value] = r.split(/\s+/); return { name: name.replace(/\.$/, ''), type, value } }) }
 }
 function dockerBridge(n: NX, h: Host) {
@@ -182,6 +185,7 @@ function applyIpt(h: Host, ns: Ns, a: string[]): Result {
   o.table = table
   if (op === '-F') { ns.rules = ns.rules.filter(r => r.table !== table); return { out: '' } }
   if (!op) return { out: 'iptables v1.8.7: no command specified', err: true }
+  if (o.dport !== undefined && !o.proto) return { out: `iptables v1.8.7 (nf_tables): unknown option "--dport"\nTry \`iptables -h' or 'iptables --help' for more information.`, err: true }
   if (!o.action) return { out: 'iptables: Bad rule (does a matching rule exist in that chain?).', err: true }
   if (['DNAT'].includes(o.action) && !o.to) return { out: "iptables v1.8.7 (nf_tables): --to-destination is required for DNAT", err: true }
   if (table === 'nat' && o.action === 'DNAT' && !['PREROUTING', 'OUTPUT', 'DOCKER'].includes(o.chain)) return { out: "iptables v1.8.7: DNAT is only valid in the PREROUTING/OUTPUT chains of the nat table", err: true }
@@ -392,6 +396,21 @@ function exec(n: NX, h: Host, l: Loc, a: string[], raw: string): Result | null {
   }
   if (c === 'sysctl') { const k = a.find(x => x.startsWith('net.ipv4.ip_forward')); if (!k) return null; if (a.includes('-w')) { const v = k.split('=')[1]; if (v !== '0' && v !== '1') return { out: 'sysctl: setting key "net.ipv4.ip_forward": Invalid argument', err: true }; ns.fwd = v === '1'; return { out: `net.ipv4.ip_forward = ${v}` } } return { out: `net.ipv4.ip_forward = ${ns.fwd ? 1 : 0}` } }
   if ((c === 'python3' || c === 'python') && a[1] === '-m' && a[2] === 'http.server') { const port = Number(a[3] ?? 8000); if (h.listen.some(x => x.ns === l.n && x.port === port)) return { out: 'OSError: [Errno 98] Address already in use', err: true }; h.listen.push({ ns: l.n, port, text: 'Directory listing for /' }); return { out: `Serving HTTP on 0.0.0.0 port ${port} (http://0.0.0.0:${port}/) ...` } }
+  if (c === 'bridge' && (a[1] === 'add' || a[1] === 'del')) {
+    const cn = h.cni; if (!cn) return { out: 'bridge: kein CNI-Plugin konfiguriert (/etc/cni/net.d fehlt)', err: true }
+    const id = a[2]; const nsn = (a[3] ?? '').split('/').pop() ?? ''; if (!id || !a[3]) return { out: 'bridge: usage: bridge add|del <container-id> <netns-path>', err: true }
+    if (!h.ns[nsn]) return { out: `{"code": 103, "msg": "failed to open netns \"${a[3]}\": no such file or directory"}`, err: true }
+    const cx = h.ns[nsn]; const root = h.ns['']
+    if (a[1] === 'del') { const e = cx.ifs.find(i => i.name === 'eth0'); if (e) { cn.used = cn.used.filter(x => x !== e.ip); cx.ifs = cx.ifs.filter(i => i !== e); cx.routes = []; if (e.peer) { const pn = e.peer.split('|')[2]; root.ifs = root.ifs.filter(i => i.name !== pn) } } return { out: '' } }
+    if (cx.ifs.some(i => i.name === 'eth0')) return { out: '{"code": 999, "msg": "failed to create veth: eth0 exists in namespace"}', err: true }
+    const [net, pl] = cn.subnet.split('/'); const base = ip2n(net); const gw = `${net.replace(/\.\d+$/, '')}.1`
+    if (!root.ifs.some(i => i.name === cn.bridge)) { root.ifs.push(mkIf(n, cn.bridge, 'bridge', { ip: gw, plen: Number(pl), up: true })); root.fwd = true }
+    let k = 2; let ip = ''; do { const v = base + k; ip = [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255].join('.'); k++ } while (cn.used.includes(ip)); cn.used.push(ip)
+    const hv = `veth${n.seq++}${id.slice(0, 4)}`
+    root.ifs.push(mkIf(n, hv, 'veth', { master: cn.bridge, up: true, peer: key({ h: h.name, n: nsn }, 'eth0') })); cx.ifs.push(mkIf(n, 'eth0', 'veth', { ip, plen: Number(pl), up: true, peer: key({ h: h.name, n: '' }, hv) })); cx.routes.push({ dst: 'default', via: gw })
+    if (cn.masq && !root.rules.some(r => r.chain === 'POSTROUTING' && r.src === cn.subnet)) root.rules.push({ table: 'nat', chain: 'POSTROUTING', src: cn.subnet, oif: cn.bridge, oifNot: true, action: 'MASQUERADE', raw: '' })
+    return { out: `{ "cniVersion": "1.0.0", "interfaces": [ { "name": "${hv}" }, { "name": "eth0", "sandbox": "${a[3]}" } ], "ips": [ { "address": "${ip}/${pl}", "gateway": "${gw}" } ] }` }
+  }
   if (c === 'hostname') return { out: h.hostname }
   if (c === 'ip') {
     let b = a.slice(1); let loc = l
@@ -481,6 +500,7 @@ export function netGoal(st: SimState, g: LabGoal): boolean | undefined {
     case 'nrule': { const l = locOf(n, String(gg.host)); if (!l) return false; return getNs(n, l)!.rules.some(r => r.action === gg.action && (gg.chain === undefined || r.chain === gg.chain) && (gg.dport === undefined || r.dport === gg.dport)) === (gg.absent !== true) }
     case 'nif': { const l = locOf(n, String(gg.host)); if (!l) return false; const i = getNs(n, l)!.ifs.find(x => x.name === gg.name); if (!i) return gg.absent === true; return (gg.ip === undefined || `${i.ip}/${i.plen}` === gg.ip) && (gg.up === undefined || i.up === gg.up) && (gg.master === undefined || i.master === gg.master) }
     case 'ncont': { const h = n.hosts[String(gg.host)]; const c = h?.conts.find(x => x.name === gg.name); return gg.absent ? !c : !!c && c.running && (gg.mode === undefined || c.mode === gg.mode) }
+    case 'ncontping': { const h = n.hosts[String(gg.host)]; const c = h?.conts.find(x => x.name === gg.name); if (!c) return false; const l: Loc = { h: h.name, n: c.mode === 'host' ? '' : c.ns }; return roundTrip(n, l, String(gg.to)).ok === (gg.ok !== false) }
     case 'nlisten': { const h = n.hosts[String(gg.host)]; return !!h && h.listen.some(x => x.port === gg.port) }
   }
   return undefined

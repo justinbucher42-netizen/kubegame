@@ -116,6 +116,7 @@ export type LabGoal =
   | { t: 'nrule'; host: string; action: string; chain?: string; dport?: number; absent?: boolean }
   | { t: 'nif'; host: string; name: string; ip?: string; up?: boolean; master?: string; absent?: boolean }
   | { t: 'ncont'; host: string; name: string; mode?: string; absent?: boolean }
+  | { t: 'ncontping'; host: string; name: string; to: string; ok?: boolean }
   | { t: 'nlisten'; host: string; port: number }
   | { t: 'vfile'; store: string; path: string; ns?: string; has?: string; absent?: boolean }
   | { t: 'csr'; name: string; state?: 'Pending' | 'Approved' | 'Denied'; issued?: boolean; absent?: boolean }
@@ -204,7 +205,7 @@ export interface LabSeed {
   /** Sektor 12: Zertifikats-Szenarien (Gültigkeit in Tagen je Zertifikat, falsche CA, fehlendes SAN, defekter Signer) */
   pki?: { days?: Record<string, number>; wrongCa?: string[]; noSan?: string[]; noSigner?: boolean }
   /** Sektor 14: private Registries, externe Hosts, Netzwerk-Plugin (`flannel` erzwingt NetworkPolicies nicht), Standardbenutzer von Images */
-  net?: { hosts: Record<string, { ifaces?: { name: string; ip?: string; seg?: string; up?: boolean; type?: 'phys' | 'veth' | 'bridge' }[]; routes?: string[]; fwd?: boolean; hosts?: string; resolv?: string; nss?: string; listen?: { port: number; text?: string }[]; docker?: boolean; rules?: string[]; netns?: string[] }>; dns?: Record<string, { records: string[]; forward?: string }> }
+  net?: { hosts: Record<string, { ifaces?: { name: string; ip?: string; seg?: string; up?: boolean; type?: 'phys' | 'veth' | 'bridge' }[]; routes?: string[]; fwd?: boolean; hosts?: string; resolv?: string; nss?: string; listen?: { port: number; text?: string }[]; docker?: boolean; rules?: string[]; netns?: string[]; setup?: string[]; cni?: { name: string; bridge: string; subnet: string; ipMasq?: boolean } }>; dns?: Record<string, { records: string[]; forward?: string }> }
   vol?: { provisioners?: string[]; nodeDirs?: Record<string, string[]>; nodeFiles?: Record<string, Record<string, string>>; apply?: string[]; dvolumes?: { name: string; files?: Record<string, string> }[]; plugins?: string[] }
   wsec?: { cni?: 'calico' | 'flannel'; registries?: { host: string; user: string; pass: string }[]; externals?: { name?: string; ip: string; ports: number[] }[]; imageUsers?: Record<string, number> }
   pdbs?: { name: string; ns?: string; selector: Record<string, string>; minAvailable?: string | number; maxUnavailable?: string | number }[]

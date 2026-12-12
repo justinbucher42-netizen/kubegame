@@ -17,6 +17,7 @@ import { CertHealth, CsrFlow, KubeconfigMap } from './Certs'
 import { ApiGroups, RbacScope, AuthzModes, SaTokens } from './Authz'
 import { ImgPull, SecCtx, NetPol } from './Wsec'
 import { DockerLayers, VolPersist, PvcBind, ScDynamic } from './Storage'
+import { NetRoute, NsBridge, DnsFlow, DockerNet } from './Net'
 import { RsSim, RolloutSim, YamlAnatomy, PodAnatomy, KubectlLab } from './Workloads'
 
 function CriDiagram() {
@@ -223,6 +224,10 @@ export function Diagram({ id, variant }: { id: DiagramId; variant?: string }) {
     case 'vol-persist': return <VolPersist />
     case 'pvc-bind': return <PvcBind />
     case 'sc-dynamic': return <ScDynamic />
+    case 'net-route': return <NetRoute />
+    case 'ns-bridge': return <NsBridge />
+    case 'dns-flow': return <DnsFlow />
+    case 'docker-net': return <DockerNet />
     case 'sec-ctx': return <SecCtx />
     case 'netpol-flow': return <NetPol />
     case 'cert-health': return <CertHealth />
