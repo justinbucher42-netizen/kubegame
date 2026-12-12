@@ -12,6 +12,7 @@ import { imageFault, planRollout, resolveStrategy, strategyOf, podUsage, fmtM, f
 import { ensureSec } from './pki'
 import { kubeconfigCmd, kcGoal } from './kcfg'
 import { wsecCmd, wsecGoal, wsecTick, wsecInit, netpolApply } from './wsec'
+import { netInit, netCmd, netGoal } from './net'
 import { volCmd, volGoal, volTick, volInit, volObjectOp, volGate, volPlace, podVolCheck, setVolEmit } from './vol'
 import { rbacCmd, rbacGoal, saApply, saSecretHook } from './rbac'
 import { certsCmd, kubectlCsr, csrApply } from './certs'
@@ -86,6 +87,7 @@ export function newSim(seed: LabSeed = {}): SimState {
   if (seed.pki) ensureSec(st).ovr = seed.pki
   if (seed.wsec) wsecInit(st, seed.wsec)
   if (seed.vol) volInit(st, seed.vol)
+  if (seed.net) netInit(st, seed.net)
   if (seed.ops?.etcd) { const cp = st.nodes.find(n => n.role === 'control-plane'); if (cp && !cp.manifests['etcd.yaml']) cp.manifests['etcd.yaml'] = ETCD_MANIFEST }
   for (const b of seed.pdbs ?? []) st.pdbs.push({ name: b.name, ns: b.ns ?? 'default', selector: { ...b.selector }, minAvailable: b.minAvailable !== undefined ? String(b.minAvailable) : undefined, maxUnavailable: b.maxUnavailable !== undefined ? String(b.maxUnavailable) : undefined, created: 0 })
   for (const q of seed.quotas ?? []) st.quotas.push({ ...q })
@@ -912,7 +914,7 @@ export function run(st: SimState, raw: string, piped = false): Result {
     st.host = n.name; return { out: `Welcome to ${n.name} (Ubuntu 22.04). Du bist jetzt per SSH auf dem Node – mit \`exit\` kehrst du zurück.` }
   }
   if (args[0] === 'exit') { if (!st.host) return { out: 'exit: Du bist nicht auf einem Node eingeloggt.', err: true }; st.host = undefined; return { out: 'logout' } }
-  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const vo = volCmd(st, sl, sa, H, l => run(st, l, true)); if (vo) return vo; const wo = wsecCmd(st, sl, sa, H); if (wo) return wo; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
+  { const sl = line.replace(/^sudo\s+/, ''); const sa = args[0] === 'sudo' ? args.slice(1) : args; const co = certsCmd(st, sl, sa, H); if (co) return co; const ko = kubeconfigCmd(st, sl, sa, l => run(st, l, true), H); if (ko) return ko; const ro2 = rbacCmd(st, sl, sa, l => run(st, l, true), H); if (ro2) return ro2; const no = netCmd(st, sl, sa); if (no) return no; const vo = volCmd(st, sl, sa, H, l => run(st, l, true)); if (vo) return vo; const wo = wsecCmd(st, sl, sa, H); if (wo) return wo; const so = secCmd(st, sl, sa, l => run(st, l, true), H); if (so) return so }
   if (st.host) {
     const hl = line.replace(/^sudo\s+/, ''); const ha = args[0] === 'sudo' ? args.slice(1) : args
     const ro = hostOps(st, st.nodes.find(x => x.name === st.host)!, hl, ha, H); if (ro) return ro
@@ -1561,6 +1563,7 @@ export function checkGoal(st: SimState, g: LabGoal): boolean {
     case 'kc': case 'whoami': case 'tls': case 'csr': return kcGoal(st, g) ?? false
     case 'sa': case 'rbacobj': case 'satoken': return rbacGoal(st, g) ?? false
     case 'netpol': case 'net': case 'secctx': case 'regsecret': case 'nslabel': case 'podup': return wsecGoal(st, g) ?? false
+    case 'nping': case 'nconn': case 'nres': case 'nfwd': case 'nns': case 'nroute': case 'nrule': case 'nif': case 'ncont': case 'nlisten': return netGoal(st, g) ?? false
     case 'pv': case 'pvc': case 'sc': case 'dvol': case 'vfile': return volGoal(st, g) ?? false
     case 'node': case 'api': case 'nodePods': case 'file': case 'etcd': case 'pdb': return opsGoal(st, g) ?? false
     case 'noDeploy': return !st.deploys.some(d => d.name === g.name && d.ns === (g.ns ?? 'default'))
