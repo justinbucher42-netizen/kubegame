@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Download, Upload, Trash2, FlaskConical } from 'lucide-react'
+import { Download, Upload, Trash2, FlaskConical, KeyRound } from 'lucide-react'
 import { useGame } from '../core/store'
 import { sfx } from '../core/sound'
 import { Panel } from './common'
@@ -12,7 +12,8 @@ function Toggle({ on, onChange, label, desc }: { on: boolean; onChange: (v: bool
 }
 
 export default function Settings() {
-  const { s, setSettings, exportData, importData, resetAll, advanceClock } = useGame()
+  const { s, setSettings, exportData, importData, resetAll, advanceClock, unlockSkip, lockSkip } = useGame()
+  const [pw, setPw] = useState(''); const [pwMsg, setPwMsg] = useState<{ ok: boolean; t: string } | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null)
   const [confirmReset, setConfirmReset] = useState('')
@@ -42,6 +43,16 @@ export default function Settings() {
         <div className="flex gap-3 flex-wrap"><button className="btn btn-primary" onClick={doExport}><Download size={16} />Fortschritt exportieren</button><button className="btn" onClick={() => file.current?.click()}><Upload size={16} />Backup importieren</button>
           <input ref={file} type="file" accept="application/json,.json" hidden onChange={e => doImport(e.target.files?.[0])} aria-label="Backup-Datei wählen" /></div>
         {msg && <div role="status" className={`mt-3 text-sm ${msg.ok ? 'text-ok' : 'text-bad'}`}>{msg.t}</div>}
+      </Panel>
+      <Panel className="p-5">
+        <div className="label mb-2 flex items-center gap-2"><KeyRound size={13} />Freischalt-Passwort</div>
+        <p className="text-sm text-dim mb-3">Mit dem Passwort kannst du jede Mission und jeden Boss direkt spielen – nützlich, wenn du auf einem anderen Gerät ohne deinen Spielstand bist. Übersprungene Missionen geben keine XP; erst durch Spielen werden sie gewertet.</p>
+        {s.settings.skipUnlocked
+          ? <div className="flex items-center gap-3 flex-wrap"><span className="text-ok text-sm" role="status">Freigeschaltet: alle Sektoren sind spielbar.</span><button className="btn" onClick={() => { lockSkip(); setPwMsg(null) }}>Wieder sperren</button></div>
+          : <form className="flex gap-2 flex-wrap" onSubmit={e => { e.preventDefault(); const ok = unlockSkip(pw); setPwMsg(ok ? { ok: true, t: 'Freigeschaltet – alle Sektoren sind jetzt spielbar.' } : { ok: false, t: 'Falsches Passwort.' }); if (ok) setPw('') }}>
+              <input type="password" value={pw} onChange={e => setPw(e.target.value)} aria-label="Freischalt-Passwort" autoComplete="off" placeholder="Passwort" className="bg-raised border border-line rounded-lg px-3 py-2 text-sm" />
+              <button className="btn btn-primary" type="submit">Freischalten</button></form>}
+        {pwMsg && <div role="status" className={`mt-3 text-sm ${pwMsg.ok ? 'text-ok' : 'text-bad'}`}>{pwMsg.t}</div>}
       </Panel>
       <Panel className="p-5">
         <div className="label mb-2 flex items-center gap-2"><FlaskConical size={13} />Zeitmaschine (Test- und Planungswerkzeug)</div>

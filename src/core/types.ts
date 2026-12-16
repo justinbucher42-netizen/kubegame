@@ -332,6 +332,8 @@ export interface Settings {
   sound: boolean
   volume: number
   clockOffsetMs: number
+  /** Per Passwort freigeschaltet: alle Missionen/Bosse direkt spielbar (Sektoren überspringen) */
+  skipUnlocked?: boolean
 }
 
 export interface GameState {

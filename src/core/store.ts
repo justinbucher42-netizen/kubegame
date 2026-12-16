@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Boss, GameState, Mission, Task } from './types'
+import { checkPass } from './pass'
 import { LocalStorageAdapter, defaultState, exportBackup, parseBackup, type StorageAdapter } from './storage'
 import { newCard, review, isDue, type Grade, STATE_RANK, knowledgeState } from './srs'
 import { levelFromXp } from './progression'
@@ -20,6 +21,9 @@ interface Store {
   setName: (name: string) => void
   finishOnboarding: (name: string) => void
   setSettings: (p: Partial<GameState['settings']>) => void
+  /** Passwort prüfen und bei Erfolg alle Sektoren freischalten */
+  unlockSkip: (pw: string) => boolean
+  lockSkip: () => void
   setTitle: (t: string) => void
   buy: (id: string) => string | null
   equip: (id: string) => void
@@ -84,6 +88,8 @@ export const useGame = create<Store>((set, get) => {
     setName: name => mut(s => { s.profile.name = name.trim().slice(0, 24) || 'Operator' }),
     finishOnboarding: name => mut(s => { s.profile.name = name.trim().slice(0, 24) || 'Operator'; s.profile.onboarded = true }),
     setSettings: p => mut(s => { s.settings = { ...s.settings, ...p } }),
+    unlockSkip: pw => { if (!checkPass(pw)) return false; mut(s => { s.settings.skipUnlocked = true }); return true },
+    lockSkip: () => mut(s => { s.settings.skipUnlocked = false }),
     setTitle: t => mut(s => { if (s.inventory.includes('title.' + t)) s.profile.title = t }),
     buy: id => {
       const item = shopById(id); const s0 = get().s
