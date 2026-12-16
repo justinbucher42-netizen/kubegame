@@ -24,12 +24,13 @@ interface Store {
   /** Passwort prüfen und bei Erfolg alle Sektoren freischalten */
   unlockSkip: (pw: string) => boolean
   lockSkip: () => void
+  addExam: (r: NonNullable<GameState['exams']>[number]) => void
   setTitle: (t: string) => void
   buy: (id: string) => string | null
   equip: (id: string) => void
   // Lernen
-  logMistake: (task: Task, given: string, context: 'mission' | 'review' | 'boss') => void
-  taskResult: (task: Task, grade: Grade, context: 'mission' | 'review' | 'boss') => void
+  logMistake: (task: Task, given: string, context: 'mission' | 'review' | 'boss' | 'exam') => void
+  taskResult: (task: Task, grade: Grade, context: 'mission' | 'review' | 'boss' | 'exam') => void
   completeMission: (m: Mission, r: { firstTry: number; total: number; wrong: number; grades: Record<string, Grade> }) => Reward
   defeatBoss: (b: Boss, r: { wrong: number; grades: Record<string, Grade> }) => Reward
   reviewAnswer: (task: Task, grade: Grade) => { xp: number }
@@ -90,6 +91,7 @@ export const useGame = create<Store>((set, get) => {
     setSettings: p => mut(s => { s.settings = { ...s.settings, ...p } }),
     unlockSkip: pw => { if (!checkPass(pw)) return false; mut(s => { s.settings.skipUnlocked = true }); return true },
     lockSkip: () => mut(s => { s.settings.skipUnlocked = false }),
+    addExam: r => mut(s => { s.exams = [...(s.exams ?? []), r].slice(-20) }),
     setTitle: t => mut(s => { if (s.inventory.includes('title.' + t)) s.profile.title = t }),
     buy: id => {
       const item = shopById(id); const s0 = get().s

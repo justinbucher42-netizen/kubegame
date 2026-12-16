@@ -12,7 +12,7 @@ export async function loadContent(page) {
 }
 
 /** Löst die gerade angezeigte Aufgabe über die UI (korrekt) und klickt „Weiter“. */
-export async function solveTask(page, t, { wrongFirst = false } = {}) {
+export async function solveTask(page, t, { wrongFirst = false, exam = false } = {}) {
   const root = page.locator('.panel', { has: page.getByRole('button', { name: /Weiter/ }) })
   const k = t.kind
   await page.waitForTimeout(450) // Übergangsanimation der Phasen abwarten
@@ -94,7 +94,7 @@ export async function solveTask(page, t, { wrongFirst = false } = {}) {
     for (const c of cmds) { await inp.fill(c); await inp.press('Enter'); await page.waitForTimeout(40) }
     await page.getByRole('button', { name: 'Ziele abgeben' }).click()
   } else throw new Error('unsupported kind ' + k)
-  await page.getByRole('button', { name: /^Weiter/ }).last().click()
+  if (!exam) await page.getByRole('button', { name: /^Weiter/ }).last().click()
 }
 
 export async function onboard(page, name = 'Tester') {

@@ -354,4 +354,6 @@ export interface GameState {
   log: LogEntry[]
   streak: { days: number; lastDay: string }
   reviews: { sessions: number; answered: number; correct: number; last: number }
+  /** Ergebnisse abgeschlossener Prüfungen (Prüfungsmodus) */
+  exams?: { at: number; preset: string; correct: number; total: number; pct: number; minutes: number; passed: boolean }[]
 }

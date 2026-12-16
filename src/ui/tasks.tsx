@@ -17,6 +17,8 @@ export interface Api {
   locked: boolean
   attempts: number
   reveal: () => void
+  /** Prüfungsmodus: kein Feedback, keine Hinweise, keine Lösung */
+  exam?: boolean
 }
 
 const KIND_LABEL: Record<Task['kind'], string> = {
@@ -41,8 +43,9 @@ export function solutionText(t: Task): string {
 }
 
 export default function TaskRunner({ task, onResolved, context, onWrongAttempt, label }: {
-  task: Task; onResolved: (r: TaskResult) => void; context: 'mission' | 'review' | 'boss'; onWrongAttempt?: (given: string) => void; label?: string
+  task: Task; onResolved: (r: TaskResult) => void; context: 'mission' | 'review' | 'boss' | 'exam'; onWrongAttempt?: (given: string) => void; label?: string
 }) {
+  const exam = context === 'exam'
   const [attempts, setAttempts] = useState(0)
   const [hinted, setHinted] = useState(false)
   const [status, setStatus] = useState<'open' | 'solved' | 'revealed'>('open')
@@ -50,10 +53,19 @@ export default function TaskRunner({ task, onResolved, context, onWrongAttempt, 
   const logMistake = useGame(g => g.logMistake)
   const done = status !== 'open'
 
+  const reported = useRef(false)
+  // Prüfung: Ergebnis sofort melden (ohne „Weiter“-Klick), ohne dem Prüfling zu verraten, ob es stimmte
+  useEffect(() => { if (exam && status !== 'open' && !reported.current) { reported.current = true; onResolved({ grade: status === 'solved' ? 'good' : 'again', attempts, hinted: false }) } })
   const api: Api = {
-    attempts, locked: done, reveal: () => setStatus('revealed'),
-    ok: () => { sfx.ok(); setStatus('solved'); setFb({ ok: true, msg: attempts === 0 && !hinted ? 'Richtig – im ersten Versuch!' : 'Richtig.' }) },
+    attempts, locked: done, exam, reveal: () => setStatus('revealed'),
+    ok: () => { if (exam) { setStatus('solved'); return } sfx.ok(); setStatus('solved'); setFb({ ok: true, msg: attempts === 0 && !hinted ? 'Richtig – im ersten Versuch!' : 'Richtig.' }) },
     fail: (given, msg) => {
+      if (exam) {
+        // Terminal-Aufgaben: bis zu 3 Befehle; alles andere: die erste Abgabe zählt
+        const n = attempts + 1; setAttempts(n)
+        if (task.kind !== 'terminal' || n >= 3) { logMistake(task, given, 'exam'); setStatus('revealed') }
+        return
+      }
       sfx.bad(); const n = attempts + 1; setAttempts(n); setFb({ ok: false, msg })
       logMistake(task, given, context); onWrongAttempt?.(given)
       if (n === 1 && task.hint) setHinted(true) // Nach dem ersten Fehler wird der Hinweis angeboten
@@ -70,9 +82,11 @@ export default function TaskRunner({ task, onResolved, context, onWrongAttempt, 
       </div>
       <div className="text-[15px] leading-relaxed mb-4"><Md text={task.prompt} /></div>
 
-      <Body task={task} api={api} />
+      {exam && done
+        ? <div className="rounded-lg border border-line bg-black/20 p-3 text-sm text-dim" role="status">Antwort abgegeben. Die Auswertung (mit Lösung und Erklärung) siehst du nach der Prüfung.</div>
+        : <Body task={task} api={api} />}
 
-      <AnimatePresence mode="popLayout">
+      {!exam && <AnimatePresence mode="popLayout">
         {fb && (
           <motion.div key={attempts + status} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`mt-4 rounded-lg border p-3 text-sm ${fb.ok ? 'border-ok/50 bg-ok/10' : 'border-bad/50 bg-bad/10'}`} role="status">
             <div className="flex gap-2 items-start">
@@ -81,19 +95,19 @@ export default function TaskRunner({ task, onResolved, context, onWrongAttempt, 
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>}
 
-      {!done && task.hint && (hinted || attempts > 0) && hinted && (
+      {!exam && !done && task.hint && (hinted || attempts > 0) && hinted && (
         <div className="mt-3 flex gap-2 text-sm text-warn border border-warn/30 bg-warn/5 rounded-lg p-3"><Lightbulb size={16} className="shrink-0 mt-0.5" /><div><b>Hinweis:</b> <Md text={task.hint} /></div></div>
       )}
-      {!done && (
+      {!exam && !done && (
         <div className="mt-3 flex gap-2 flex-wrap">
           {task.hint && !hinted && <button className="btn btn-ghost" onClick={() => setHinted(true)}><Lightbulb size={15} />Hinweis (macht die Aufgabe „mit Hilfe gelöst“)</button>}
           {attempts >= 2 && <button className="btn btn-ghost" onClick={() => setStatus('revealed')}><Eye size={15} />Lösung & Erklärung zeigen</button>}
         </div>
       )}
 
-      {done && (
+      {!exam && done && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-4 space-y-3">
           {status === 'revealed' && (
             <div className="rounded-lg border border-line bg-black/20 p-3 text-sm"><div className="label mb-1">Lösung</div><pre className="whitespace-pre-wrap font-sans text-ink">{solutionText(task)}</pre></div>
@@ -274,7 +288,7 @@ function TerminalBody({ t, api }: { t: TerminalTask; api: Api }) {
     const l = [...lines, { kind: 'in' as const, text: raw }]
     if (t.accept.some(re => new RegExp(re).test(c))) { setLines([...l, { kind: 'out', text: t.output }]); return api.ok(c) }
     const near = t.near?.find(n => new RegExp(n.re).test(c))
-    setLines([...l, { kind: 'err', text: near ? '✗ ' + near.msg : '✗ Der Befehl führt in dieser Situation nicht zum Ziel.' }])
+    setLines([...l, { kind: 'err', text: api.exam ? '✗ Der Befehl führt in dieser Situation nicht zum Ziel.' : near ? '✗ ' + near.msg : '✗ Der Befehl führt in dieser Situation nicht zum Ziel.' }])
     api.fail(c, near ? <Md text={near.msg} /> : 'Der Befehl entspricht nicht der Aufgabe. Lies die Aufgabe noch einmal genau: Welche Ressource, welcher Namespace, welche Option?')
   }
   return <Terminal lines={lines} onCommand={cmd} disabled={api.locked} />
@@ -387,7 +401,7 @@ function DiagnoseBody({ t, api }: { t: DiagnoseTask; api: Api }) {
       <Terminal lines={lines} onCommand={cmd} disabled={api.locked} />
       <div className="flex items-center gap-3 mt-2 text-xs text-faint">
         <span>Befunde: <b className={ready ? 'text-ok' : 'text-warn'}>{Math.min(clues.length, t.needClues)}/{t.needClues}</b> (relevante Ausgaben)</span>
-        <button className="underline hover:text-ink" onClick={() => setShowCmds(!showCmds)}>{showCmds ? 'Befehlsliste ausblenden' : 'Brauchst du Ideen? Befehlsliste'}</button>
+        {!api.exam && <button className="underline hover:text-ink" onClick={() => setShowCmds(!showCmds)}>{showCmds ? 'Befehlsliste ausblenden' : 'Brauchst du Ideen? Befehlsliste'}</button>}
       </div>
       {showCmds && <div className="mt-2 flex flex-wrap gap-1.5">{t.commands.map(c => <button key={c.label} className="mono text-[11px] px-2 py-1 rounded border border-line hover:border-accent/50" onClick={() => cmd(c.label)} disabled={api.locked}>{c.label}</button>)}</div>}
       <div className="mt-4">
@@ -465,15 +479,16 @@ function LabBody({ t, api }: { t: LabTask; api: Api }) {
   return (
     <div>
       <ul className="mb-3 space-y-1 text-sm" aria-label="Ziele">
-        {t.goals.map((g, i) => <li key={i} className={`flex gap-2 items-start ${ok[i] ? 'text-ok' : 'text-dim'}`}><span aria-hidden>{ok[i] ? '☑' : '☐'}</span><span><Md text={g.text} /></span></li>)}
+        {t.goals.map((g, i) => <li key={i} className={`flex gap-2 items-start ${!api.exam && ok[i] ? 'text-ok' : 'text-dim'}`}><span aria-hidden>{!api.exam && ok[i] ? '☑' : '☐'}</span><span><Md text={g.text} /></span></li>)}
       </ul>
       <Terminal lines={lines} onCommand={cmd} disabled={api.locked} placeholder="kubectl … eingeben" />
-      <div className="mt-2 flex flex-wrap gap-1.5 items-center" data-tick={tick}>
+      {!api.exam && <div className="mt-2 flex flex-wrap gap-1.5 items-center" data-tick={tick}>
         <span className="label mr-1">Pods live:</span>
         {pods.length === 0 && <span className="text-xs text-faint">keine</span>}
         {pods.map(p => <span key={p.name} title={`${p.node} · ${Object.entries(p.labels).map(([k, v]) => `${k}=${v}`).join(',')}`} className={`mono text-[10.5px] px-1.5 py-0.5 rounded border ${p.owner ? 'border-accent/40 text-accent' : 'border-warn/50 text-warn'}`}>{p.ns !== 'default' ? p.ns + '/' : ''}{p.name}{p.owner ? '' : ' ⚠ ohne Besitzer'}</span>)}
-      </div>
-      {!api.locked && <div className="mt-3 flex items-center gap-3"><button className="btn btn-primary" disabled={!allOk} onClick={() => api.ok('lab')}>Ziele abgeben</button>{!allOk && <span className="text-xs text-faint">Erfülle alle Ziele ({ok.filter(Boolean).length}/{ok.length}).</span>}<button className="btn btn-ghost ml-auto" onClick={api.reveal}><Eye size={15} />Ich komme nicht weiter – Lösung zeigen</button></div>}
+      </div>}
+      {api.exam && !api.locked && <div className="mt-3 flex items-center gap-3"><button className="btn btn-primary" onClick={() => (allOk ? api.ok('lab') : api.fail('lab', ''))}>Ziele abgeben (endgültig)</button><span className="text-xs text-faint">Prüfung: Es gibt keine Zwischenanzeige – gib ab, wenn du fertig bist.</span></div>}
+      {!api.exam && !api.locked && <div className="mt-3 flex items-center gap-3"><button className="btn btn-primary" disabled={!allOk} onClick={() => api.ok('lab')}>Ziele abgeben</button>{!allOk && <span className="text-xs text-faint">Erfülle alle Ziele ({ok.filter(Boolean).length}/{ok.length}).</span>}<button className="btn btn-ghost ml-auto" onClick={api.reveal}><Eye size={15} />Ich komme nicht weiter – Lösung zeigen</button></div>}
     </div>
   )
 }

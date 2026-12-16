@@ -40,3 +40,6 @@ Geprüft in der Abschlussphase: Die Vereinfachungen (siehe `docs/ARCHITECTURE.md
 - `zone.mjs 18 --full`: alle 18 Sektoren durchgespielt (83 Missionen, 18 Bosse, 370 Karten, 1109 s), keine Konsolenfehler.
 - `review.mjs`: SRS-Intervalle, Rückfälle, Fehlerliste, Export/Import/Reset, ungültiges Backup – alle ✓, keine Konsolenfehler.
 - `tsc` sauber, 299 Unit-Tests grün, Produktions-Build ok; Sichtprüfungen `visual16–18.mjs` (Desktop 1200×900 und Mobil 390×844).
+
+## Prüfungsmodus
+Implementiert (Kurz-/Vollprüfung, Timer, Markieren, Auswertung, Historie). Tests: 306 Unit, e2e/exam.mjs grün.

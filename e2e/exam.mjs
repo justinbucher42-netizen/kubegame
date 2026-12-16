@@ -1,0 +1,47 @@
+import { chromium, BASE, loadContent, solveTask, onboard } from './helpers.mjs'
+const browser = await chromium.launch()
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text()))
+const assert = (c, m) => { if (!c) throw new Error('ASSERT: ' + m); console.log('✓', m) }
+const shots = process.env.SHOTS
+await onboard(page)
+const { missions, bosses } = await loadContent(page)
+const tasks = Object.fromEntries([...missions.flatMap(m => [...m.challenges, ...m.quiz]), ...bosses.flatMap(b => b.stages.map(s => s.task))].map(t => [t.id, t]))
+await page.goto(BASE + '#/exam'); await page.getByText('Prüfung wie bei der CKA').waitFor()
+await page.getByRole('button', { name: 'Prüfung starten' }).first().isDisabled().then(d => assert(d, 'Start ohne gespielte Sektoren gesperrt'))
+if (shots) await page.screenshot({ path: shots + '/exam-start.png' })
+await page.getByLabel(/allen.*Sektoren/).check()
+await page.getByRole('button', { name: 'Prüfung starten' }).first().click()
+await page.getByRole('timer').waitFor()
+const run = await page.evaluate(() => JSON.parse(localStorage.getItem('kq.exam')))
+assert(run.ids.length === 8, '8 Aufgaben in der Kurzprüfung')
+assert(await page.getByRole('button', { name: /Hinweis/ }).count() === 0, 'kein Hinweis-Button')
+const scope = n => page.locator(`div[data-q="${n}"]`)
+const view = n => new Proxy(page, { get(t, p) { if (['getByLabel', 'getByRole', 'locator', 'getByText'].includes(p)) return (...a) => scope(n)[p](...a); const v = t[p]; return typeof v === 'function' ? v.bind(t) : v } })
+if (shots) await page.screenshot({ path: shots + '/exam-run.png' })
+// 6 von 8 richtig lösen, Rest unbeantwortet
+const toSolve = 6
+for (let i = 0; i < toSolve; i++) {
+  await page.getByRole('button', { name: new RegExp(`^Aufgabe ${i + 1}( |$)`) }).click()
+  await solveTask(view(i + 1), tasks[run.ids[i]], { exam: true })
+  await page.waitForTimeout(300)
+}
+const r2 = await page.evaluate(() => JSON.parse(localStorage.getItem('kq.exam')))
+const n = Object.keys(r2.answers).length
+assert(n === toSolve, `${toSolve} Antworten gespeichert (${n})`)
+assert(Object.values(r2.answers).every(Boolean), 'alle gelösten Aufgaben als richtig gewertet')
+await page.reload(); await page.getByRole('timer').waitFor()
+assert(await page.getByText(`${toSolve}/8 beantwortet`).count() === 1, 'Lauf übersteht Neuladen')
+await page.getByRole('button', { name: 'Prüfung abgeben' }).click()
+await page.getByText(/unbeantwortet/).waitFor()
+await page.getByRole('button', { name: 'Ja, abgeben' }).click()
+await page.getByText(/Bestanden|Nicht bestanden/).first().waitFor()
+const txt = await page.locator('main').innerText().catch(() => page.innerText('body'))
+assert(/75 %/.test(txt) && /Bestanden!/.test(txt), '6/8 = 75 % bestanden')
+if (shots) await page.screenshot({ path: shots + '/exam-result.png', fullPage: true })
+await page.waitForTimeout(800)
+const s = await page.evaluate(() => JSON.parse(localStorage.getItem('kq.save')))
+assert(s.exams.length === 1 && s.exams[0].passed && s.exams[0].correct === 6, 'Ergebnis im Spielstand')
+assert(await page.evaluate(() => localStorage.getItem('kq.exam')) === null, 'Lauf gelöscht')
+assert(errors.length === 0, 'keine Konsolenfehler ' + errors.join('|'))
+await browser.close(); console.log('EXAM OK')

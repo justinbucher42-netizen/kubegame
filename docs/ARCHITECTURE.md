@@ -170,3 +170,9 @@ Karte, Freischaltung, Wiederholungen, Skill Tree, Codex, Quellenatlas und Erfolg
 - **Vagrant**: `vagrant status|up|halt|ssh|destroy -f`, `virsh list --all`; steuert VM-Zustand (und Node-Bereitschaft).
 - **Vereinfachungen**: kein TLS bei etcdctl, kein Netzwerkpartitions-Modell (nur Zählung), Leader-Wahl deterministisch, Load Balancer wählt reihum.
 - Tests: `simha.test.ts` (6), `hadiagram.test.ts` (3).
+
+## Prüfungsmodus (`core/exam.ts`, `ui/Exam.tsx`)
+- `buildExam(pool, n, state)` zieht reihum über gemischte Sektoren; praktische Typen (lab/terminal/yaml/diagnose) und offene Fehler zuerst; max. 20 % choice/multi.
+- `TaskRunner context="exam"`: kein Feedback/Hinweis/Lösung, Erstabgabe endgültig, meldet das Ergebnis über `onResolved`. Alle Runner bleiben gemountet (hidden), damit Labzustände beim Navigieren erhalten bleiben.
+- Lauf wird in `localStorage['kq.exam']` persistiert (Start, Dauer, Antworten, Markierungen); Ergebnisse in `GameState.exams` (letzte 20). Keine XP.
+- Tests: `exam.test.ts`, `e2e/exam.mjs`.

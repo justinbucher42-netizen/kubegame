@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, Navigate, useLocation } from 'react-router-dom'
 import { MotionConfig } from 'framer-motion'
-import { BookOpen, Home, Map, Repeat, Settings as Cog, Sparkles, TrendingUp, User, ClipboardList, Cpu } from 'lucide-react'
+import { BookOpen, Home, Map, Repeat, Settings as Cog, Sparkles, TrendingUp, User, ClipboardList, Cpu, GraduationCap } from 'lucide-react'
 import { useGame } from './core/store'
 import { SHOP } from './core/shop'
 import { levelProgress } from './core/progression'
@@ -14,6 +14,7 @@ import MissionPlayer from './ui/MissionPlayer'
 import BossPlayer from './ui/BossPlayer'
 import Review from './ui/Review'
 import Plan from './ui/Plan'
+import Exam from './ui/Exam'
 import Skills from './ui/Skills'
 import Profile from './ui/Profile'
 import Codex, { CodexLesson } from './ui/Codex'
@@ -22,7 +23,7 @@ import { useNow } from './ui/hooks'
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: Home, end: true }, { to: '/map', label: 'Weltkarte', icon: Map }, { to: '/review', label: 'Wiederholung', icon: Repeat },
-  { to: '/plan', label: 'Lernplan', icon: ClipboardList }, { to: '/skills', label: 'Skill Tree', icon: TrendingUp }, { to: '/codex', label: 'Codex', icon: BookOpen },
+  { to: '/plan', label: 'Lernplan', icon: ClipboardList }, { to: '/exam', label: 'Prüfung', icon: GraduationCap }, { to: '/skills', label: 'Skill Tree', icon: TrendingUp }, { to: '/codex', label: 'Codex', icon: BookOpen },
   { to: '/profile', label: 'Profil', icon: User }, { to: '/settings', label: 'Einstellungen', icon: Cog },
 ]
 
@@ -76,6 +77,7 @@ export default function App() {
             <Route path="/boss/:zone" element={<BossPlayer />} />
             <Route path="/review" element={<Review />} />
             <Route path="/plan" element={<Plan />} />
+            <Route path="/exam" element={<Exam />} />
             <Route path="/skills" element={<Skills />} />
             <Route path="/codex" element={<Codex />} />
             <Route path="/codex/:id" element={<CodexLesson />} />
